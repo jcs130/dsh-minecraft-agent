@@ -1,6 +1,6 @@
 {
   "name": "@jcs130/dsh-minecraft-agent",
-  "version": "0.3.0-rc.26",
+  "version": "0.3.0-rc.26.managed.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jcs130/dsh-minecraft-agent.git"
@@ -31,6 +31,7 @@
   "exports": {
     ".": "./lib/plugins/mc-harness.mjs",
     "./client": "./lib/client.js",
+    "./managed": "./lib/plugins/managed-minecraft.mjs",
     "./harness2": "./lib/plugins/harness2.mjs",
     "./self-improvement": "./lib/plugins/self-improvement-plugin.mjs",
     "./locale/*.json": "./locales/*.json",
@@ -64,6 +65,8 @@
   },
   "files": [
     "lib/plugins/mc-harness.mjs",
+    "lib/plugins/managed-minecraft.mjs",
+    "docs/managed-minecraft.md",
     "lib/plugins/harness-bridge.mjs",
     "lib/plugins/native-mcp-outcome.mjs",
     "lib/plugins/harness-permission-recovery.mjs",
