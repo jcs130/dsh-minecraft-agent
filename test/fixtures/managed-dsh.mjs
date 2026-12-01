@@ -47,7 +47,7 @@ export async function runDshFixture({ goal, startupMs = 0, readyFile, terminalFi
   const ctx = new Context();
   const started = performance.now();
   const record = (type, data = {}) => {
-    const row = { type, ms: performance.now() - started, ...data };
+    const row = { type, at: Date.now(), ms: performance.now() - started, ...data };
     timeline.push(row);
     if (process.env.MC_DSH_FIXTURE_TRACE) console.error(JSON.stringify(row));
   };
@@ -127,6 +127,7 @@ export async function runDshFixture({ goal, startupMs = 0, readyFile, terminalFi
         if (value.snapshot) terminal = value.snapshot;
       }
     });
+    record('goal-submitted');
     agent.followup(userMessage(goal));
     const deadline = Date.now() + 60000;
     while (!terminal && !failure && Date.now() < deadline) await delay(20);
