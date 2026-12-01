@@ -36,6 +36,60 @@ test('fresh profile setup only reads metadata; install does not create data, a s
   assert.deepEqual(f.setup.snapshot().model,{provider:'existing-dsh',model:'existing-model'});
 });
 
+test('managed opt-in saves without launching and reconnects the same account and model without separate configuration', async t => {
+  const f = await fixture(t, { managedGoalsAvailable: () => true });
+  const saved = await f.setup.save({ ...input, managedGoals: true });
+  assert.equal(saved.managedGoalsAvailable, true);
+  assert.equal(saved.fields.managedGoals, true);
+  assert.deepEqual(f.launches, []);
+  assert.deepEqual(f.models, []);
+  const { config } = JSON.parse(await readFile(join(f.directory, 'quick-setup.json'), 'utf8'));
+  assert.equal(config.managedGoals, true);
+  assert.deepEqual((await readdir(config.dataDir)).sort(), ['character.json', 'connection-state.json', 'persona.md']);
+  await f.setup.save({ ...input, address: 'another.example.test:25565' });
+  assert.equal(f.setup.snapshot().fields.managedGoals, false);
+  await f.setup.configure(input);
+  const connected = await settled(f.setup);
+  assert.equal(connected.phase, 'enabled');
+  assert.equal(connected.fields.managedGoals, true);
+  assert.equal(f.launches.length, 1);
+  const [active] = f.launches;
+  assert.equal(active.managedGoals, true);
+  assert.equal(active.dataDir, config.dataDir);
+  assert.equal(active.sessionKey, config.sessionKey);
+  assert.equal(active.minecraft.username, input.username);
+  assert.equal(active.provider, 'existing-dsh');
+  assert.equal(active.model, 'existing-model');
+});
+
+test('managed opt-in requires an assembled core and a missing bundle on restore does not launch or silently switch modes', async t => {
+  let hasBundle = false;
+  const f = await fixture(t, { managedGoalsAvailable: () => hasBundle });
+  assert.equal(f.setup.snapshot().managedGoalsAvailable, false);
+  await assert.rejects(f.setup.save({ ...input, managedGoals: true }), /包含托管核心/);
+  await assert.rejects(f.setup.configure({ ...input, managedGoals: 'true' }), /配置无效/);
+  assert.deepEqual(f.launches, []);
+  assert.deepEqual(f.models, []);
+  assert.deepEqual(await readdir(f.directory), []);
+  hasBundle = true;
+  await f.setup.configure({ ...input, managedGoals: true });
+  await settled(f.setup);
+  await f.setup.close();
+  hasBundle = false;
+  const recovered = await createQuickSetup(f.options);
+  t.after(() => recovered.close());
+  recovered.resume();
+  const rejected = await settled(recovered);
+  assert.equal(rejected.phase, 'failed');
+  assert.match(rejected.error, /包含托管核心/);
+  assert.equal(rejected.fields.managedGoals, true);
+  assert.equal(f.launches.length, 1);
+  assert.equal(f.models.length, 1);
+  await recovered.configure({ ...input, managedGoals: false });
+  assert.equal((await settled(recovered)).phase, 'enabled');
+  assert.equal(f.launches[1].managedGoals, false);
+});
+
 test('continuous versus bounded autonomy survives host recovery without a new account or conversation',async t=>{
   const f=await fixture(t);
   await f.setup.configure({...input,goal:'自主生存',continuousAutonomy:false});await settled(f.setup);

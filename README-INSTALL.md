@@ -1,5 +1,7 @@
 # 安装 DSH Minecraft Agent
 
+需要在同一个 DSH 会话后台派发 Minecraft 任务时，请用 rc.28 一体候选归档，按[托管任务安装步骤](docs/managed-minecraft.md)启用。
+
 当前 npm `latest` 与 [GitHub Release](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.24) 均为 **0.3.0-rc.24**，精确依赖核心 **0.5.7-rc.99**，可选千灯纪包保持 rc.24。缺少精确预制材质时自动兼容，不要求普通用户手工准备资源。配置目标、独立新会话、人格与笔记、公屏和画面开关、生存资料和 MineDojo 索引入口均保留。
 
 **Desktop 用户**：在应用内「插件 → 添加插件」输入 `@jcs130/dsh-minecraft-agent@0.3.0-rc.24`，registry 选择 `https://registry.npmjs.org`。不要用普通 CLI 修改桌面专用 profile。也可按[市场入口](docs/marketplaces.md)浏览安装。

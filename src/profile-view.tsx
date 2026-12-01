@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import {NotebookView} from './notebook-view';
-const defaults={address:'',username:'',auth:'offline',version:'auto',name:'',goal:'',personaPreset:'custom',personality:'',backstory:'',initialMemory:'',continuousAutonomy:true,mineralVision:false,viewerEnabled:true,listenPublicChat:true,toolProfile:'lean',skinModel:'classic',useLocalSkin:false,notebookMode:'local-vector',minedojoIndexFile:'',minedojoRetrieval:'hybrid',embeddingEndpoint:'',embeddingModel:'',embeddingKeyEnv:'',dshPreset:'',newSession:false};
+const defaults={address:'',username:'',auth:'offline',version:'auto',name:'',goal:'',personaPreset:'custom',personality:'',backstory:'',initialMemory:'',continuousAutonomy:true,managedGoals:false,mineralVision:false,viewerEnabled:true,listenPublicChat:true,toolProfile:'lean',skinModel:'classic',useLocalSkin:false,notebookMode:'local-vector',minedojoIndexFile:'',minedojoRetrieval:'hybrid',embeddingEndpoint:'',embeddingModel:'',embeddingKeyEnv:'',dshPreset:'',newSession:false};
 const tabs=[['connection','连接'],['perception','感知与工具'],['persona','角色与皮肤'],['notebook','服务器笔记'],['plugins','DSH 插件']];
 const identityFields = ['address', 'auth', 'username'];
 function identityAddress(address: string) {
@@ -54,6 +54,7 @@ export function QuickSetupView({state,onAction,onBack}: {state:any;onAction:(act
         <label className="mc-toggle"><input type="checkbox" checked={fields.continuousAutonomy} onChange={field('continuousAutonomy')}/><span><strong>持续自主运行</strong><small>有目标时持续规划与行动；无进展时短暂等待后调整。手动暂停或完成整个目标后停止，关闭后使用有限预算。</small></span></label>
         <label>服务器地址<input required value={fields.address} onChange={field('address')} placeholder="mc.example.com:25565" maxLength={300}/></label>
         <div className="mc-setup-row"><label>登录方式<select value={fields.auth} onChange={field('auth')}><option value="offline">离线身份</option><option value="microsoft">微软正版</option></select></label><label>{fields.auth==='microsoft'?'正版账号标识':'游戏角色名'}<input required value={fields.username} onChange={field('username')} maxLength={fields.auth==='microsoft'?254:16} autoComplete="off" placeholder="游戏账号，与角色显示名分开"/></label></div>
+        <label className="mc-toggle"><input type="checkbox" checked={fields.managedGoals} disabled={!state.managedGoalsAvailable&&!fields.managedGoals} onChange={field('managedGoals')}/><span><strong>启用托管任务</strong><small>{state.managedGoalsAvailable?'沿用当前游戏账号和 DSH 默认模型。连接后，在 Minecraft 会话中说「把走到橡树旁交给托管任务，到了告诉我」。':'开启需安装包含托管核心的插件包。'}</small></span></label>
         <label>配置目标 <small>留空则先进入游戏；连接时，已结束、受阻或暂停的旧目标可由不同的新目标替换，进行中的目标保留。</small><textarea value={fields.goal} onChange={field('goal')} rows={2} maxLength={3000}/></label>
         <label className="mc-toggle"><input type="checkbox" checked={fields.newSession} onChange={field('newSession')}/><span><strong>新建会话</strong><small>不继承旧会话目标与对话，保留角色、皮肤、账号和服务器笔记。正常保存与重连沿用会话；要重做已完成的同一目标，可勾选此项。</small></span></label>
         {state.fields?.hasSession&&<button type="button" disabled={busy||opening} onClick={()=>action('save',{newSession:true})}>重置会话并保存配置</button>}

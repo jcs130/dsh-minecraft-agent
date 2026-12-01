@@ -1,6 +1,6 @@
 # DSH Desktop 与实验室
 
-插件的 npm 公开版本为 **0.3.0-rc.26**，精确依赖核心 **0.5.7-rc.153**。本文也适用于从本地归档安装的 **0.3.0-rc.27** 候选。Mineflayer 默认自动协商协议。网页缺少对应版本的预制材质时会显示兼容画面，侧栏保留 DSH 原生推理、工具和回答。[npm 入口](https://www.npmjs.com/package/@jcs130/dsh-minecraft-agent)
+插件的 npm 公开版本为 **0.3.0-rc.26**，精确依赖核心 **0.5.7-rc.153**。本文也适用于从本地归档安装的 **0.3.0-rc.28** 托管候选。Mineflayer 默认自动协商协议。网页缺少对应版本的预制材质时会显示兼容画面，侧栏保留 DSH 原生推理、工具和回答。[npm 入口](https://www.npmjs.com/package/@jcs130/dsh-minecraft-agent)
 
 DeepSeek Harness 官方 Windows 安装器的当前版本为 **0.2.2-rc.5**，内置 Node.js 24.21.0 和 pnpm 11.28.5。Desktop 通过 Electron 的 `dsh-app://app` 加载共用 Web 客户端，插件沿用 `web` 客户端入口。桌面程序、Web 命令行和插件有各自的版本号，Desktop 的插件依赖和 profile 锁文件由桌面程序管理。[DeepSeek 官方下载](https://www.deepseek.com/harness/) · [Desktop 更新清单](https://download.deepseek.com/dsh-desk/feeds/win-x64/stable.yml)
 
@@ -15,10 +15,12 @@ DeepSeek Harness 官方 Windows 安装器的当前版本为 **0.2.2-rc.5**，内
 公开发行安装源可选择 `https://registry.npmjs.org`。测试候选时，在同一输入框填写本地归档，例如
 
 ```text
-file:D:/test/jcs130-dsh-minecraft-agent-0.3.0-rc.27.tgz
+file:D:/test/jcs130-dsh-minecraft-agent-0.3.0-rc.28.tgz
 ```
 
 安装完成后按「立即启用」，再从侧栏打开 Minecraft。发行包包含已构建的客户端和宿主适配器，身体与可视化由锁定的 Minecraft 核心提供。
+
+需要后台托管任务时，安装含托管核心的插件归档，然后在 Minecraft 的「连接」页勾选「启用托管任务」。同一窗口沿用该角色和 DSH 模型配置。[托管任务接入](managed-minecraft.md)
 
 安装后，侧栏 Minecraft 提供首次接入表单：复用 DSH 默认模型，填写服务器与账号，再显式保存并连接。普通离线服无需密码；正版走微软授权；仅登录服需要可选 `/login` 密码。端口和数据目录由插件分配，同账号保留原会话。游戏与决策并排，推理和工具使用 DSH 原生组件，可切换只看游戏。详见[快速接入](quick-start.md)。
 

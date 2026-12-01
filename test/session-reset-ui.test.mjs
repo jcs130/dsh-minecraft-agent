@@ -56,10 +56,51 @@ test('a live body must be stopped before resetting its session', () => {
   assert.ok(flatten(tree).find(node => node.type === 'button' && text(node) === '停止并修改配置'));
 });
 
+test('the assembled setup offers one opt-in on the ordinary connect form with the same account and session', async () => {
+  const calls = [];
+  const ui = renderSetup({ ...state, managedGoalsAvailable: true }, async (kind, config) => {
+    calls.push({ kind, config });
+    return { fields: { ...state.fields, managedGoals: config.managedGoals } };
+  });
+  const initial = flatten(ui.render());
+  const label = initial.find(node => node.type === 'label' && text(node).startsWith('启用托管任务'));
+  assert.ok(label);
+  assert.match(text(label), /DSH 默认模型/);
+  const toggle = flatten(label).find(node => node.type === 'input');
+  assert.equal(toggle.props.disabled, false);
+  assert.equal(toggle.props.checked, false);
+  toggle.props.onChange({ target: { type: 'checkbox', checked: true } });
+  flatten(ui.render()).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].kind, 'configure');
+  assert.equal(calls[0].config.managedGoals, true);
+  assert.equal(calls[0].config.address, state.fields.address);
+  assert.equal(calls[0].config.username, state.fields.username);
+  assert.equal(calls[0].config.newSession, false);
+});
+
+test('the unbundled setup explains availability and allows switching an existing opt-in off', async () => {
+  const option = ui => flatten(ui.render()).find(node => node.type === 'label' && text(node).startsWith('启用托管任务'));
+  const unavailable = renderSetup({ ...state, managedGoalsAvailable: false }, () => assert.fail('Rendering must not call setup'));
+  const warning = option(unavailable);
+  assert.match(text(warning), /包含托管核心/);
+  assert.equal(flatten(warning).find(node => node.type === 'input').props.disabled, true);
+  const calls = [];
+  const previouslyEnabled = renderSetup({ ...state, managedGoalsAvailable: false, fields: { ...state.fields, managedGoals: true } },
+    async (kind, config) => { calls.push({ kind, config }); });
+  const toggle = flatten(option(previouslyEnabled)).find(node => node.type === 'input');
+  assert.equal(toggle.props.checked, true);
+  assert.equal(toggle.props.disabled, false);
+  toggle.props.onChange({ target: { type: 'checkbox', checked: false } });
+  await flatten(previouslyEnabled.render()).find(node => node.type === 'button' && text(node) === '仅保存配置').props.onClick();
+  assert.equal(calls[0].kind, 'save');
+  assert.equal(calls[0].config.managedGoals, false);
+});
+
 test('an identity switch submits explicit edits and lets the destination load its saved preferences', async () => {
   const calls = [];
-  const ui = renderSetup({ ...state, fields: {
-    ...state.fields, name: 'Alpha', dshPreset: 'alpha-tools', personality: 'alpha persona', version: '1.21.1',
+  const ui = renderSetup({ ...state, managedGoalsAvailable: true, fields: {
+    ...state.fields, name: 'Alpha', dshPreset: 'alpha-tools', personality: 'alpha persona', version: '1.21.1', managedGoals: true,
   } }, async (kind, config) => { calls.push({ kind, config }); });
   const tree = flatten(ui.render());
   tree.find(node => node.type === 'input' && node.props.placeholder === 'mc.example.com:25565')

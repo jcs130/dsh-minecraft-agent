@@ -46,7 +46,7 @@ test('lost submission response resumes the same task and event cursor without re
   const emit = (id, run, cursor) => ({ id, run, cursor, type: 'minecraft.chat', ts: '2026-12-01T07:00:00.000Z',
     source: { kind: 'test' } });
   const open = () => new ManagedMinecraftClient({ binding: 'old-server', path: join(dir, 'tasks.json'),
-    flush: async () => {}, log: { warn(...args) { assert.fail(args.join(' ')); } }, taskTool: 'task', eventsTool: 'events',
+    flush: async () => {}, log: { warn(...args) { assert.fail(args.join(' ')); } }, taskTool: 'task', eventsTool: 'events', retryBodyReadiness: true,
     client: { close: async () => {}, callTool: async ({ name, arguments: args }, _, { signal }) => {
       calls.push({ name, ...args });
       let data;
