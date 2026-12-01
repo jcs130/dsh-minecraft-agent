@@ -1,6 +1,7 @@
 import { mkdir, copyFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 await mkdir('lib/plugins', { recursive: true });
+await copyFile('src/managed-minecraft.mjs', 'lib/plugins/managed-minecraft.mjs');
 await copyFile('src/harness-plan-review.mjs','lib/plugins/harness-plan-review.mjs');
 await copyFile('src/harness-decision-review.mjs','lib/plugins/harness-decision-review.mjs');
 await copyFile('src/native-mcp-outcome.mjs','lib/plugins/native-mcp-outcome.mjs');
