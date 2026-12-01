@@ -1,6 +1,6 @@
 # DSH Minecraft Agent
 
-**rc.28 托管候选**体验包随附匹配的 Minecraft 核心。安装归档后，在「Minecraft → 连接」勾选「启用托管任务」，即可从同一 DSH 会话派任务并接收回执。[安装并启用托管任务](docs/managed-minecraft.md)
+**rc.28 托管预发行版**随附匹配的 Minecraft 核心。安装后，在「Minecraft → 连接」勾选「启用托管任务」，即可从同一 DSH 会话派任务并接收回执。[下载和快速安装](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.28)
 
 **本批发行 rc.26**：统一消费核心 `0.5.7-rc.153` 与可选千灯纪包 `0.5.0-rc.49`，打包已合入主干的原生回执、任务恢复、历史读取取消，以及旅途中的缺粮观察和决策信号。人格、模型、个人记忆和持续目标继续由 DSH 持有；发行不启动或重载现役角色。下方旧候选及 rc.24 验收是历史记录；本次分发状态见[发布记录](docs/registry-release.md)。
 

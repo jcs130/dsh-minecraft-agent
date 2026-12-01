@@ -1,5 +1,7 @@
 # DSH Minecraft Agent
 
+**rc.28 managed tasks.** Install the all-in-one plugin, enable managed tasks from **Minecraft → Connection**, then delegate a goal from the same DSH conversation. The plugin uses the model already configured in DSH. [Download and quick setup](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.28)
+
 **2026-10-28 development update:** the Connection tab enables continuous autonomy by default. The same goal continues beyond cumulative 30-call/40-round limits, preserving its session, progress and receipts; safe step boundaries, owned short rests and explicit user pauses remain supported. See the [continuation guide](docs/continuous-autonomy.md). The core rc.115 candidate includes current upstream work and shared first-person, vanilla skin and armor preview fixes. The formal dependency remains installable rc.99 until the replacement public package is verified.
 
 Publication is on hold at the user's request. This source update does not publish npm/GitHub releases or reload live Agents. See the [current verification scope](docs/autonomy-viewer-20261028.md); the published installation below remains rc.24 / core rc.99.
