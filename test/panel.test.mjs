@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import {createRequire} from 'node:module';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {connectionPreference,panelDescriptor,openHostConsole} from '../src/harness-panel.mjs';
+import { mountFixtureHostConnection } from './fixtures/dsh-connection.mjs';
 
 test('invitation status belongs to one DSH session and local snapshots do not query the website',async()=>{
   const routes=[];let inject,states=0,queries=0;
@@ -175,10 +176,8 @@ test('headless console closes normally and a disposed host cannot reopen it on a
 test('native separated service providers register and dispose the authenticated exact route',async()=>{
   const req=createRequire(resolve(process.env.DSH_RUNTIME??'.','package.json'));
   const {Context}=await import(pathToFileURL(req.resolve('@deepseek-ai/cordis')));
-  const {HostConnectionService}=await import(pathToFileURL(req.resolve('@deepseek-ai/dsh-client-connection')));
   const root=new Context();
-  const web=await root.plugin({name:'fixture-web',apply(ctx){ctx.provide('webServer',{port:17850});}}).await();
-  const connection=await root.plugin({name:'fixture-connection',apply(ctx){new HostConnectionService(ctx,[],{isAuthenticated:()=>true});}}).await();
+  const disposeConnection=await mountFixtureHostConnection(root,req.resolve);
   let fiber;const panel=await openHostConsole({inject:(deps,fn)=>(fiber=root.inject(deps,fn))},async()=>({url:'http://127.0.0.1:17851/',close:async()=>{}}),'owned');
   try{
     await fiber.await();
@@ -192,7 +191,7 @@ test('native separated service providers register and dispose the authenticated 
     await panel.close();await fiber.dispose();
     assert.equal((await handler.fetch(make(),owner)).status,404);
     assert.equal((await handler.fetch(discover(),owner)).status,404);
-  }finally{await panel.close();await fiber.dispose();await connection.dispose();await web.dispose();}
+  }finally{await panel.close();await fiber.dispose();await disposeConnection();}
 });
 test('native DSH metadata reader resolves the localized package and its shipped icon',async()=>{
   const req=createRequire(resolve(process.env.DSH_RUNTIME??'.','package.json'));
@@ -207,9 +206,10 @@ test('native DSH patch composition keeps one configured body and a passive front
   const {applyEntryPatches}=await import(pathToFileURL(req.resolve('@deepseek-ai/cordis-plugin-include')));
   const patches=loadOverlayPatches('offline',fileURLToPath(new URL('../cordis.patch.yml',import.meta.url)));
   const warnings=[];
-  const installed=applyEntryPatches([],patches,(...args)=>warnings.push(args));
+  const entries=result=>Array.isArray(result)?result:result.data;
+  const installed=entries(applyEntryPatches([],patches,(...args)=>warnings.push(args)));
   assert.equal(installed.filter(row=>row.config?.configFile).length,0);
-  const configured=applyEntryPatches([],[...patches,{id:'mc-harness',config:{configFile:'offline-agent.json'}}],(...args)=>warnings.push(args));
+  const configured=entries(applyEntryPatches([],[...patches,{id:'mc-harness',config:{configFile:'offline-agent.json'}}],(...args)=>warnings.push(args)));
   const bodies=configured.filter(row=>row.config?.configFile);
   assert.equal(bodies.length,1);assert.equal(bodies[0].name,'@jcs130/dsh-minecraft-agent/lib/plugins/mc-harness.mjs');
   assert.equal(configured.find(row=>row.id==='mc-frontend').config.configFile,'');

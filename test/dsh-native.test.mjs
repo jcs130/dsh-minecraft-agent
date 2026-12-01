@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { mountFixtureToolExecution } from './fixtures/dsh-tool-execution.mjs';
 import { HarnessBridge, nativeToolContext, mcpResultDecision, retireFacts, retireLiveFacts, renderReceipt, measuredStream, wakeForMinecraftEvents, MinecraftEventInbox } from '../src/harness-bridge.mjs';
 const require = createRequire(resolve(process.env.DSH_RUNTIME ?? '.', 'package.json'));
 const { Session } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-session')).href);
@@ -14,6 +15,7 @@ test('game checkpoint uses the native summarizer, preserves cache prefix and rej
   const Backend=minecraftCompactionBackend(BasicCompactionEngine),engine=Object.create(Backend.prototype);
   let request,finish={kind:'stop'};const prefix=[{role:'system',content:[{type:'text',text:'original world rules'}]}];
   Object.defineProperties(engine,{config:{value:{summarizationProvider:'same-provider',summarizationModel:'same-model',maxTokens:6000,modelPolicies:[]}},
+    answeredRoute:{value:Promise.resolve({stateOf:()=>undefined})},
     ctx:{value:{llm:{stream:async function*(options){request=options;yield{type:'text-delta',index:0,text:'confirmed item; queued task is not completion'};
       yield{type:'usage',usage:{inputTokens:10,outputTokens:8}};yield{type:'finish',reason:finish};}}}}});
   const agent={session:{id:'same-session',requestHeader:()=>({config:{provider:'same-provider',model:'same-model'}}),toolHistory:()=>({})},options:{}};
@@ -34,6 +36,7 @@ test('real DSH ancestor preset tools survive selected composition, while the def
   const root=new Context();
   const prompt=await root.plugin({name:'fixture-prompt',apply(ctx){ctx.provide('systemPrompt',{tools(){}});}}).await();
   const tools=await root.plugin({name:'fixture-tools',inject:['systemPrompt'],apply(ctx){new ToolRuntime(ctx);}}).await();
+  const execution = await mountFixtureToolExecution(root, require.resolve);
   let owner;
   const consumer=await root.plugin({name:'fixture-scope-owner',inject:['tools'],apply(ctx){owner=ctx;}}).await();
   const parent=createScope(owner,{}),selected=createScope(owner,{}, {parent:scopeOf(parent.ctx)}),plain=createScope(owner,{});
@@ -43,9 +46,9 @@ test('real DSH ancestor preset tools survive selected composition, while the def
     parent.ctx.tools.register(definition('memory_fixture'));
     for(const scope of [selected,plain])scope.ctx.tools.register(definition('mc_fixture'));
     constrainMinecraftTools(selected.ctx,{composed:true});constrainMinecraftTools(plain.ctx,{composed:false});
-    assert.ok(root.tools.schemas(scopeOf(selected.ctx)).some(t=>t.name==='memory_fixture'));
-    assert.deepEqual(root.tools.schemas(scopeOf(plain.ctx)).map(t=>t.name),['mc_fixture']);
-  } finally {await selected.dispose();await plain.dispose();await parent.dispose();await consumer.dispose();await tools.dispose();await prompt.dispose();}
+    assert.ok(execution.names(scopeOf(selected.ctx)).includes('memory_fixture'));
+    assert.deepEqual(execution.names(scopeOf(plain.ctx)),['mc_fixture']);
+  } finally {await selected.dispose();await plain.dispose();await parent.dispose();await consumer.dispose();await execution.dispose();await tools.dispose();await prompt.dispose();}
 });
 
 test('real DSH tool pipeline preserves a failed action conclusion and projects ordinary MCP failures as errors', async () => {
@@ -58,23 +61,24 @@ test('real DSH tool pipeline preserves a failed action conclusion and projects o
         control: { requestId: p._meta['agent-mc/v1'].requestId, endTurnRequested: p.arguments.conclude === true } } }) });
   const prompts = await root.plugin({ name: 'fixture-prompt', apply(ctx) { ctx.provide('systemPrompt', { tools() {} }); } }).await();
   const tools = await root.plugin({ name: 'fixture-tools', inject: ['systemPrompt'], apply(ctx) { new ToolRuntime(ctx); } }).await();
+  const execution = await mountFixtureToolExecution(root, require.resolve);
   try {
     root.tools.register({ name: 'mc_fixture', description: 'Offline returned action', parameters: { type: 'object' },
       output: { schema: { type: 'object' }, render: (_args, value) => renderReceipt(value) },
       execute: (args, exec) => bridge.call('mc_fixture', args, nativeToolContext(exec)) });
     root.on('tools/post-execute', mcpResultDecision);
     await bridge.enter('fixture-session', 1, 1);
-    const result = await root.tools.execute({ name: 'mc_fixture', arguments: { conclude: true }, callId: 'cast-failure', signal: new AbortController().signal });
+    const result = await execution.execute({ name: 'mc_fixture', arguments: { conclude: true }, callId: 'cast-failure', signal: new AbortController().signal });
     assert.equal(result.concludesTurn, true);
     assert.match(result.content[0].text,/action FAILED/);
     assert.equal(JSON.parse(result.content[1].text).failed, true);
     assert.equal(JSON.parse(result.content[1].text).isError, true);
     await bridge.ended('fixture-session', 1); await bridge.enter('fixture-session', 2, 1);
     assert.deepEqual(boundaries, ['fixture-session:1']);
-    const ordinary = await root.tools.execute({ name: 'mc_fixture', arguments: {}, callId: 'invalid-cursor', signal: new AbortController().signal });
+    const ordinary = await execution.execute({ name: 'mc_fixture', arguments: {}, callId: 'invalid-cursor', signal: new AbortController().signal });
     assert.equal(ordinary.isError, true); assert.equal(ordinary.concludesTurn, undefined);
     assert.equal(JSON.parse(ordinary.content[1].text).failed, true);
-  } finally { await tools.dispose(); await prompts.dispose(); }
+  } finally { await execution.dispose(); await tools.dispose(); await prompts.dispose(); }
 });
 
 test('a forbidden model lifecycle call concludes one real DSH decision without closing or replaying the host body',async()=>{
@@ -85,20 +89,21 @@ test('a forbidden model lifecycle call concludes one real DSH decision without c
     {callTool:async()=>{sent++;return{content:[{type:'text',text:'current facts'}]};}});
   const prompt=await root.plugin({name:'turn-prompt',apply(ctx){ctx.provide('systemPrompt',{tools(){}});}}).await();
   const tools=await root.plugin({name:'turn-tools',inject:['systemPrompt'],apply(ctx){new ToolRuntime(ctx);}}).await();
+  const execution = await mountFixtureToolExecution(root, require.resolve);
   try{
     root.tools.register({name:'mymc_protocol',description:'Host reads',parameters:{type:'object'},
       output:{schema:{type:'object'},render:(_args,value)=>renderReceipt(value)},
       execute:(args,exec)=>bridge.call('mymc_protocol',args,nativeToolContext(exec))});
     root.on('tools/post-execute',mcpResultDecision);await bridge.enter('same-session',7,1);
-    const rejected=await root.tools.execute({name:'mymc_protocol',arguments:{protocol:'agent-mc/v1',action:'begin_turn',id:'invented'},callId:'wrong-turn',signal:new AbortController().signal});
+    const rejected=await execution.execute({name:'mymc_protocol',arguments:{protocol:'agent-mc/v1',action:'begin_turn',id:'invented'},callId:'wrong-turn',signal:new AbortController().signal});
     assert.equal(rejected.concludesTurn,true);assert.equal(sent,0);assert.equal(bridge.turnId,'same-session:7');
     assert.match(rejected.content[0].text,/action FAILED/);
     assert.equal(JSON.parse(rejected.content[1].text).data.code,'HOST_MANAGED_TURN');
     await bridge.ended('same-session',7);await bridge.enter('same-session',8,1);
-    const read=await root.tools.execute({name:'mymc_protocol',arguments:{protocol:'agent-mc/v1',action:'facts'},callId:'next-read',signal:new AbortController().signal});
+    const read=await execution.execute({name:'mymc_protocol',arguments:{protocol:'agent-mc/v1',action:'facts'},callId:'next-read',signal:new AbortController().signal});
     assert.equal(read.isError,false);assert.equal(sent,1);
     assert.deepEqual(boundaries,[['begin','same-session:7'],['end','same-session:7'],['begin','same-session:8']]);
-  }finally{await tools.dispose();await prompt.dispose();}
+  }finally{await execution.dispose();await tools.dispose();await prompt.dispose();}
 });
 test('native DSH surface replaces stale facts and preserves raw source attribution', () => {
   const session = Session.create('offline');

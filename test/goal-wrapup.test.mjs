@@ -6,6 +6,7 @@ import {minecraftPlanningGuidance} from '../src/harness-composition.mjs';
 import {createRequire} from 'node:module';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import { mountFixtureToolExecution } from './fixtures/dsh-tool-execution.mjs';
 
 test('a completed goal permits one closing request but no subsequent tool loop',()=>{
  const gate=new GoalWrapUp(),goal={id:'goal-a',phase:'complete'};
@@ -60,8 +61,11 @@ test('the official tool runtime denies post-goal side effects before invoking th
  const goal={id:'native-goal',phase:'complete'};let bodies=0;
  runtime.register({name:'fixture_action',description:'Synthetic action',parameters:{type:'object',properties:{}},output:{schema:{type:'object'},render:(_a,v)=>[{type:'text',text:JSON.stringify(v)}]},isConcurrencySafe:()=>false,execute:async()=>{bodies++;return{dispatched:true};}});
  runtime.guard(()=>gate.denial(goal));
- const run=id=>runtime.execute({callId:id,name:'fixture_action',arguments:{},signal:new AbortController().signal});
- assert.equal((await run('before-close')).isError,false);assert.equal(bodies,1);
- gate.close(1,goal);const denied=await run('after-close');assert.equal(denied.isError,true);assert.equal(bodies,1);
- gate.admit({turn:2,messages:[]},goal);assert.equal((await run('next-real-turn')).isError,false);assert.equal(bodies,2);
+ const execution=await mountFixtureToolExecution(ctx,require.resolve);
+ const run=id=>execution.execute({callId:id,name:'fixture_action',arguments:{},signal:new AbortController().signal});
+ try{
+  assert.equal((await run('before-close')).isError,false);assert.equal(bodies,1);
+  gate.close(1,goal);const denied=await run('after-close');assert.equal(denied.isError,true);assert.equal(bodies,1);
+  gate.admit({turn:2,messages:[]},goal);assert.equal((await run('next-real-turn')).isError,false);assert.equal(bodies,2);
+ }finally{await ctx.fiber.dispose();}
 });

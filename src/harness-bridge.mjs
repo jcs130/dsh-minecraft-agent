@@ -204,6 +204,19 @@ export function gameToolConcurrencySafe(spec) {
     && contract?.barrierAfter === false && contract?.endsTurn === false;
 }
 
+/** Execute one host-owned call through the native runtime for this DSH generation. */
+export async function executeNativeToolCall(tools, input) {
+  if (typeof tools.setExecutor !== 'function' && typeof tools.setRoot !== 'function') return tools.execute(input);
+  const { agent, signal, callId, name, arguments: args } = input;
+  const batch = await tools.execute({ agent, signal, calls: [
+    { type: 'tool-call', id: callId, name, arguments: JSON.stringify(args) },
+  ] });
+  const settled = batch.results[0];
+  if (batch.results.length !== 1 || settled?.callId !== callId)
+    throw Error('DSH did not settle the original native tool call');
+  return settled.result;
+}
+
 /** Native execution methods retain their owner; spreading exec changes their this. */
 export function nativeToolContext(exec, lifetimeSignal) {
   return { id: exec.callId, signal: lifetimeSignal ? AbortSignal.any([lifetimeSignal, exec.signal]) : exec.signal,

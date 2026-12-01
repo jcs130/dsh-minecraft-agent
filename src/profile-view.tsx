@@ -1,27 +1,44 @@
 import {useState} from 'react';
 import {NotebookView} from './notebook-view';
-const defaults={address:'',username:'',auth:'offline',version:'auto',name:'',goal:'',personaPreset:'custom',personality:'',backstory:'',initialMemory:'',continuousAutonomy:true,mineralVision:false,viewerEnabled:true,listenPublicChat:true,toolProfile:'lean',skinModel:'classic',useLocalSkin:false,notebookMode:'local-vector',minedojoIndexFile:'',minedojoRetrieval:'hybrid',embeddingEndpoint:'',embeddingModel:'',embeddingKeyEnv:'',dshPreset:'',newSession:false};
+const defaults={address:'',username:'',auth:'offline',version:'auto',name:'',goal:'',personaPreset:'custom',personality:'',backstory:'',initialMemory:'',continuousAutonomy:true,managedGoals:false,mineralVision:false,viewerEnabled:true,listenPublicChat:true,toolProfile:'lean',skinModel:'classic',useLocalSkin:false,notebookMode:'local-vector',minedojoIndexFile:'',minedojoRetrieval:'hybrid',embeddingEndpoint:'',embeddingModel:'',embeddingKeyEnv:'',dshPreset:'',newSession:false};
 const tabs=[['connection','连接'],['perception','感知与工具'],['persona','角色与皮肤'],['notebook','服务器笔记'],['plugins','DSH 插件']];
+const identityFields = ['address', 'auth', 'username'];
+function identityAddress(address: string) {
+  return address.trim().toLowerCase().replace(/:25565$/, '').replace(/^\[(.*)\]$/, '$1');
+}
 export function QuickSetupView({state,onAction,onBack}: {state:any;onAction:(action:string,config?:any)=>Promise<any>;onBack?:()=>void}) {
   const [fields,setFields]=useState<any>(()=>({...defaults,...state.fields}));
+  const [editedFields, setEditedFields] = useState(() => new Set<string>());
   const [tab,setTab]=useState('connection'),[password,setPassword]=useState(''),[skin,setSkin]=useState<string>();
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [referenceInfo,setReferenceInfo]=useState<any>();
   const opening=state.phase==='opening'||state.phase==='enabled';
-  const field=(key:string)=>(e:any)=>setFields((v:any)=>({...v,[key]:e.target.type==='checkbox'?e.target.checked:e.target.value}));
+  const updateFields = (patch: Record<string, unknown>) => {
+    setFields((value: any) => ({ ...value, ...patch }));
+    setEditedFields(value => new Set([...value, ...Object.keys(patch)]));
+  };
+  const field=(key:string)=>(e:any)=>updateFields({[key]:e.target.type==='checkbox'?e.target.checked:e.target.value});
   const action=async(kind:string,overrides:any={})=>{if(busy)return;setBusy(true);setError('');setNotice('');
     const newSession=overrides.newSession??fields.newSession;
-    try { const value=await onAction(kind,kind==='save'||kind==='configure'?{...fields,...overrides,...password?{loginPassword:password}:{},...skin?{skinPngBase64:skin}:{}}:undefined);
-      if(value?.fields)setFields({...defaults,...value.fields});if(kind==='save')setNotice(newSession?'新会话已准备，当前会话的目标不再占位。旧会话、角色和服务器笔记已保留；尚未连接游戏。':'已保存，尚未连接游戏。');setSkin(undefined);
+    const original = { ...defaults, ...state.fields };
+    const changedIdentity = state.fields && (identityAddress(fields.address) !== identityAddress(original.address)
+      || fields.auth !== original.auth || fields.username.trim() !== original.username.trim());
+    // When returning to another account, carry the owner's edits only. The host
+    // can load that account's saved preferences for the omitted fields.
+    const draft = changedIdentity ? Object.fromEntries([...new Set([...identityFields, ...editedFields])]
+      .map(key => [key, fields[key]])) : fields;
+    try { const value=await onAction(kind,kind==='save'||kind==='configure'?{...draft,...overrides,...password?{loginPassword:password}:{},...skin?{skinPngBase64:skin}:{}}:undefined);
+      if (value?.fields) { setFields({ ...defaults, ...value.fields }); setEditedFields(new Set()); }
+      if(kind==='save')setNotice(newSession?'新会话已准备，当前会话的目标不再占位。旧会话、角色和服务器笔记已保留；尚未连接游戏。':'已保存，尚未连接游戏。');setSkin(undefined);
     }catch(e:any){setError(e.message||'操作未确认，请重试。');if(!fields.address||!fields.username)setTab('connection');}
     finally{setPassword('');setBusy(false);}};
   const upload=async(e:any)=>{const file=e.target.files?.[0];if(!file)return;setError('');
     try{if(file.size>256*1024||file.type!=='image/png')throw Error('请选择最大 256 KiB 的 PNG 皮肤。');
       const data=await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result));r.onerror=reject;r.readAsDataURL(file);});
       const image=await createImageBitmap(file);const valid=image.width===64&&(image.height===64||image.height===32);image.close();
-      if(!valid)throw Error('请选择 64×64 或 64×32 PNG。');setSkin(data.split(',')[1]);setFields((v:any)=>({...v,useLocalSkin:true}));
+      if(!valid)throw Error('请选择 64×64 或 64×32 PNG。');setSkin(data.split(',')[1]);updateFields({useLocalSkin:true});
     }catch(e:any){setError(e.message||'无法读取皮肤。');}finally{e.target.value='';}};
-  const choose=(id:string)=>{const p=state.personaPresets?.find((p:any)=>p.id===id);setFields((v:any)=>({...v,personaPreset:id,...p?{name:p.name,personality:p.personality,backstory:p.backstory}:{}}));};
+  const choose=(id:string)=>{const p=state.personaPresets?.find((p:any)=>p.id===id);updateFields({personaPreset:id,...p?{name:p.name,personality:p.personality,backstory:p.backstory}:{}});};
   const checkReferences=async()=>{if(busy)return;setBusy(true);setError('');setReferenceInfo(undefined);
     try{setReferenceInfo(await onAction('knowledge',{action:'help'}));}catch{setError('索引检查未通过。请先保存配置，核对索引文件与版本；不影响原版知识和服务器笔记。');}finally{setBusy(false);}};
   const preview=skin?'data:image/png;base64,'+skin:state.skinPreview;
@@ -37,6 +54,7 @@ export function QuickSetupView({state,onAction,onBack}: {state:any;onAction:(act
         <label className="mc-toggle"><input type="checkbox" checked={fields.continuousAutonomy} onChange={field('continuousAutonomy')}/><span><strong>持续自主运行</strong><small>有目标时持续规划与行动；无进展时短暂等待后调整。手动暂停或完成整个目标后停止，关闭后使用有限预算。</small></span></label>
         <label>服务器地址<input required value={fields.address} onChange={field('address')} placeholder="mc.example.com:25565" maxLength={300}/></label>
         <div className="mc-setup-row"><label>登录方式<select value={fields.auth} onChange={field('auth')}><option value="offline">离线身份</option><option value="microsoft">微软正版</option></select></label><label>{fields.auth==='microsoft'?'正版账号标识':'游戏角色名'}<input required value={fields.username} onChange={field('username')} maxLength={fields.auth==='microsoft'?254:16} autoComplete="off" placeholder="游戏账号，与角色显示名分开"/></label></div>
+        <label className="mc-toggle"><input type="checkbox" checked={fields.managedGoals} disabled={!state.managedGoalsAvailable&&!fields.managedGoals} onChange={field('managedGoals')}/><span><strong>启用托管任务</strong><small>{state.managedGoalsAvailable?'沿用当前游戏账号和 DSH 默认模型。连接后，在 Minecraft 会话中说「把走到橡树旁交给托管任务，到了告诉我」。':'开启需安装包含托管核心的插件包。'}</small></span></label>
         <label>配置目标 <small>留空则先进入游戏；连接时，已结束、受阻或暂停的旧目标可由不同的新目标替换，进行中的目标保留。</small><textarea value={fields.goal} onChange={field('goal')} rows={2} maxLength={3000}/></label>
         <label className="mc-toggle"><input type="checkbox" checked={fields.newSession} onChange={field('newSession')}/><span><strong>新建会话</strong><small>不继承旧会话目标与对话，保留角色、皮肤、账号和服务器笔记。正常保存与重连沿用会话；要重做已完成的同一目标，可勾选此项。</small></span></label>
         {state.fields?.hasSession&&<button type="button" disabled={busy||opening} onClick={()=>action('save',{newSession:true})}>重置会话并保存配置</button>}

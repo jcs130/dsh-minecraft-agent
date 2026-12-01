@@ -1,6 +1,6 @@
 {
   "name": "@jcs130/dsh-minecraft-agent",
-  "version": "0.3.0-rc.26.managed.1",
+  "version": "0.3.0-rc.28",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jcs130/dsh-minecraft-agent.git"
@@ -58,6 +58,7 @@
   },
   "scripts": {
     "build": "node scripts/build-harness.mjs",
+    "pack:managed": "node scripts/pack-managed-release.mjs",
     "prepack": "node scripts/build-harness.mjs",
     "prepublishOnly": "node scripts/build-harness.mjs",
     "test": "node --test test/*.test.mjs",
@@ -66,6 +67,10 @@
   "files": [
     "lib/plugins/mc-harness.mjs",
     "lib/plugins/managed-minecraft.mjs",
+    "lib/plugins/managed-core.mjs",
+    "lib/plugins/harness-managed-goals.mjs",
+    "assets/managed-core/manifest.json",
+    "assets/managed-core/package",
     "docs/managed-minecraft.md",
     "lib/plugins/harness-bridge.mjs",
     "lib/plugins/native-mcp-outcome.mjs",
@@ -149,7 +154,8 @@
     "docs/core-viewer-sync-20261027.md",
     "docs/core-viewer-sync-20261027.json",
     "docs/autonomy-viewer-20261028.json",
-    "docs/release-rc26.md"
+    "docs/release-rc26.md",
+    "docs/release-rc27.md"
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
@@ -157,13 +163,13 @@
     "readable-stream": "4.8.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-scope": "^0.2.0-rc.2 || ^0.2.1-rc.2",
-    "@deepseek-ai/dsh": "^0.2.0-rc.2 || ^0.2.1-rc.2",
-    "@deepseek-ai/dsh-client-connection": "^0.2.0-rc.2 || ^0.2.1-rc.2",
-    "@deepseek-ai/dsh-compaction-basic": "^0.2.0-rc.2 || ^0.2.1-rc.2",
-    "@deepseek-ai/dsh-llm": "^0.2.0-rc.2 || ^0.2.1-rc.2",
-    "@deepseek-ai/dsh-tool-goal": "^0.2.0-rc.2 || ^0.2.1-rc.2",
-    "@deepseek-ai/dsh-tool-skill": "^0.2.0-rc.2 || ^0.2.1-rc.2"
+    "@deepseek-ai/dsh": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-connection": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3",
+    "@deepseek-ai/dsh-compaction-basic": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3",
+    "@deepseek-ai/dsh-llm": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3",
+    "@deepseek-ai/dsh-scope": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3",
+    "@deepseek-ai/dsh-tool-goal": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3",
+    "@deepseek-ai/dsh-tool-skill": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-tool-skill": {
@@ -172,21 +178,22 @@
   },
   "devDependencies": {
     "@deepseek-ai/dsh": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-scope": "0.2.1-rc.2",
     "@deepseek-ai/dsh-client-connection": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-client-ui-slots": "0.2.1-rc.2",
     "@deepseek-ai/dsh-compaction-basic": "0.2.1-rc.2",
     "@deepseek-ai/dsh-llm": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-scope": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-session": "0.2.1-rc.2",
     "@deepseek-ai/dsh-tool-goal": "0.2.1-rc.2",
     "@deepseek-ai/dsh-tool-skill": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-client-ui-slots": "0.2.1-rc.2",
-    "@deepseek-ai/dsh-session": "0.2.1-rc.2",
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "tar": "8.0.4"
   },
   "optionalDependencies": {
     "agent-mc-qiandengji": "0.5.0-rc.49"
   },
   "engines": {
     "node": ">=24",
-    "dsh": "^0.2.0-rc.2 || ^0.2.1-rc.2"
+    "dsh": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3"
   }
 }

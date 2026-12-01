@@ -4,6 +4,7 @@ import{constrainMinecraftTools}from'../src/harness-composition.mjs';
 import{configuredMethodPractice,nativePracticePorts}from'../src/harness-practice.mjs';
 import{createRequire}from'node:module';import{pathToFileURL}from'node:url';
 import{writeFile,readFile}from'node:fs/promises';import{apply as learningAddon}from'../src/self-improvement-plugin.mjs';
+import { mountFixtureToolExecution } from './fixtures/dsh-tool-execution.mjs';
 test('explicit native skill loader is inherited without exposing other host tools',()=>{
  let value;const ctx={tools:{restrict:v=>{value=v;}}};constrainMinecraftTools(ctx,{composed:false});assert.deepEqual(value,{allow:[]});
  constrainMinecraftTools(ctx,{composed:false},['skill','skill']);assert.deepEqual(value,{allow:['skill']});
@@ -30,23 +31,50 @@ test('real DSH scoped skill plugin restores the loader without lifting the game-
   new SkillRegistry(ctx);ctx.provide('agents',{get(){}});ctx.provide('workingDirectory',{});
   new ToolRuntime(ctx);
  }}).await();const consumer=await root.plugin({name:'native-learning-owner',inject:['tools','skills'],apply(ctx){owner=ctx;}}).await(),scope=createScope(owner,{});
+ const execution=await mountFixtureToolExecution(root,require.resolve);
  const def=name=>({name,description:'fixture',parameters:{type:'object'},output:{schema:{type:'object'},render:()=>[]},execute:async()=>({})});
  try{
   root.tools.register(def('shell_fixture'));scope.ctx.tools.register(def('mc_script'));constrainMinecraftTools(scope.ctx,{composed:false});
-  assert.deepEqual(root.tools.schemas(scopeOf(scope.ctx)).map(x=>x.name),['mc_script']);
+  assert.deepEqual(execution.names(scopeOf(scope.ctx)),['mc_script']);
   const fork=scope.ctx.plugin(skillPlugin);await fork.await();
-  const names=root.tools.schemas(scopeOf(scope.ctx)).map(x=>x.name);assert.ok(names.includes('skill'));assert.ok(names.includes('mc_script'));assert.ok(!names.includes('shell_fixture'));
+  const names=execution.names(scopeOf(scope.ctx));assert.ok(names.includes('skill'));assert.ok(names.includes('mc_script'));assert.ok(!names.includes('shell_fixture'));
   const off=registerImprovementSkill(scope.ctx);await new Promise(r=>setTimeout(r,10));const skill=await scope.ctx.skills.get('minecraft-self-improvement',{scope:scopeOf(scope.ctx)});
   assert.equal(skill?.source,'bundled');assert.ok(skill?.content.includes('executionId'));await off();assert.equal(await scope.ctx.skills.get('minecraft-self-improvement',{scope:scopeOf(scope.ctx)}),undefined);
- }finally{await scope.dispose();await consumer.dispose();await services.dispose();}
+ }finally{await scope.dispose();await consumer.dispose();await execution.dispose();await services.dispose();}
 });
-test('native practice port uses the original Agent and rejects a changed game scope before any library write',async()=>{
- const calls=[],signal=new AbortController().signal;let realm='A';const agent={ctx:{tools:{execute:async v=>{calls.push(v);return{value:{structuredContent:{failed:false,text:JSON.stringify(v.name==='mc_connection'?{connection:{ready:true},facts:{experience:{scope:{realm,account:'a',agent:'a'}}}}:{read:true})}}};}}}};
- const port=nativePracticePorts(agent);await port.refresh(signal);assert.equal(port.runtime.currentFacts().experience.scope.realm,'A');
- await port.bridge.call('mc_script',{library:{op:'read',id:'x'}},{signal});assert.ok(calls.every(x=>x.agent===agent));
- realm='B';await assert.rejects(port.bridge.call('mc_script',{library:{op:'save'}},{signal}),/identity changed/);
- assert.equal(calls.filter(x=>x.arguments.library?.op==='save').length,0);
-});
+for (const generation of ['single call', 'native executor', 'native registry']) {
+  test(`native practice over ${generation} keeps the original Agent and rejects a changed game scope`, async () => {
+    const calls = [], signal = new AbortController().signal;
+    let realm = 'A';
+    const reply = name => ({ value: { structuredContent: { failed: false,
+      text: JSON.stringify(name === 'mc_connection'
+        ? { connection: { ready: true }, facts: { experience: { scope: { realm, account: 'a', agent: 'a' } } } }
+        : { read: true }),
+    } } });
+    const tools = { execute: async input => {
+      if (generation === 'single call') {
+        calls.push(input);
+        return reply(input.name);
+      }
+      assert.equal(input.calls.length, 1);
+      const [call] = input.calls;
+      assert.equal(call.type, 'tool-call');
+      calls.push({ ...input, arguments: JSON.parse(call.arguments) });
+      return { results: [{ callId: call.id, result: reply(call.name) }] };
+    } };
+    if (generation === 'native executor') tools.setExecutor = () => {};
+    if (generation === 'native registry') tools.setRoot = () => {};
+    const agent = { ctx: { tools } };
+    const port = nativePracticePorts(agent);
+    await port.refresh(signal);
+    assert.equal(port.runtime.currentFacts().experience.scope.realm, 'A');
+    await port.bridge.call('mc_script', { library: { op: 'read', id: 'x' } }, { signal });
+    assert.ok(calls.every(call => call.agent === agent && call.signal === signal));
+    realm = 'B';
+    await assert.rejects(port.bridge.call('mc_script', { library: { op: 'save' } }, { signal }), /identity changed/);
+    assert.equal(calls.filter(call => call.arguments.library?.op === 'save').length, 0);
+  });
+}
 test('reflection guidance leads to evidence-bound correction and authoring, with no invented tool or mandatory action',()=>{
  const text=improvementGuidance({script:'mymc_script',memory:'mymc_memory',practice:'mc_practice',reason:'repeated-method-error'});
  for(const v of ['repeated-method-error','authoring','validate','review','adopt','executionId','平地','不重复执行','自然任务'])assert.ok(text.includes(v));

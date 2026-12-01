@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import * as localManaged from '../../src/managed-minecraft.mjs';
+import { mountFixtureToolExecution } from './dsh-tool-execution.mjs';
 
 const require = createRequire(resolve(process.env.DSH_RUNTIME ?? fileURLToPath(new URL('../..', import.meta.url)), 'package.json'));
 const load = name => import(pathToFileURL(require.resolve(name)).href);
@@ -79,10 +80,7 @@ export async function runDshFixture({ goal, startupMs = 0, readyFile, terminalFi
       root: resolve(dirname(config.stateFile), 'dsh-sessions'), compression: 'none',
     }).await();
     for (const service of services) await ctx.plugin(service.default, { agents: [] }).await();
-    for (const executor of ['@deepseek-ai/dsh-tool-executor-native', '@deepseek-ai/dsh-tool-registry-native']) {
-      try { await ctx.plugin(await load(executor)).await(); break; }
-      catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
-    }
+    const execution = await mountFixtureToolExecution(ctx, require.resolve);
     ctx.llm.registerAdapter(['fixture'], new FixtureAdapter());
     const connectionTool = config.connectionTool ?? 'mc_connection';
     if (pollBody) config.directTools = [...new Set([...(config.directTools ?? []), connectionTool])];
@@ -94,7 +92,7 @@ export async function runDshFixture({ goal, startupMs = 0, readyFile, terminalFi
       const signal = AbortSignal.timeout(30000);
       let ready = false;
       for (let attempt = 1; !ready && !signal.aborted; attempt++) {
-        const status = await ctx.tools.execute({ name: connectionTool, arguments: { action: 'status' },
+        const status = await execution.execute({ name: connectionTool, arguments: { action: 'status' },
           agent, callId: `connection-ready-${attempt}`, signal });
         assert.equal(status.isError, false, JSON.stringify(status.content));
         const value = JSON.parse(status.content[0].text);

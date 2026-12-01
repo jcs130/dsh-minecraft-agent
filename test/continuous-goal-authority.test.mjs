@@ -3,6 +3,7 @@ import{gameGoalCompletesSession,installContinuousGoalAuthority}from'../src/harne
 import{createRequire}from'node:module';
 import{resolve}from'node:path';
 import{pathToFileURL}from'node:url';
+import { mountFixtureToolExecution } from './fixtures/dsh-tool-execution.mjs';
 
 test('a completed game stage preserves the owner continuous session and its original receipt',()=>{
  const value={structuredContent:{failed:false,meta:{goalClosure:{phase:'closed',originalStage:'stage-1'}}}},before=structuredClone(value);
@@ -38,10 +39,13 @@ test('official goal schema and tool dispatch deny model completion before the bo
  runtime.register({...native,execute:async()=>{bodies++;return{goal:null};}});
  const goal={id:'original-goal',phase:'active',revision:1};
  const off=installContinuousGoalAuthority(ctx,{sessionId:'owner',continuous:()=>continuous,goal:()=>goal});
- const run=(id,agentId='owner')=>runtime.execute({callId:id,agent:{id:agentId},name:'update_goal',
+ const execution=await mountFixtureToolExecution(ctx,require.resolve);
+ const run=(id,agentId='owner')=>execution.execute({callId:id,agent:{id:agentId},name:'update_goal',
    arguments:{goal_id:goal.id,revision:1,action:'complete'},signal:new AbortController().signal});
- assert.equal((await run('denied')).isError,true);assert.equal(bodies,0);assert.equal(goal.phase,'active');
- assert.equal((await run('different-owner','other')).isError,false);assert.equal(bodies,1);
- continuous=false;assert.equal((await run('bounded')).isError,false);assert.equal(bodies,2);
- continuous=true;off();assert.equal((await run('guard-disposed')).isError,false);assert.equal(bodies,3);
+ try{
+  assert.equal((await run('denied')).isError,true);assert.equal(bodies,0);assert.equal(goal.phase,'active');
+  assert.equal((await run('different-owner','other')).isError,false);assert.equal(bodies,1);
+  continuous=false;assert.equal((await run('bounded')).isError,false);assert.equal(bodies,2);
+  continuous=true;off();assert.equal((await run('guard-disposed')).isError,false);assert.equal(bodies,3);
+ }finally{await ctx.fiber.dispose();}
 });

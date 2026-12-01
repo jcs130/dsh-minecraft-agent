@@ -1,28 +1,26 @@
 # DSH Desktop 与实验室
 
-当前发行版为 **0.3.0-rc.24**，精确依赖核心 **0.5.7-rc.99**，已发布到 npm 和 [GitHub Release](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.24)。Mineflayer 默认自动协商协议；网页缺少对应版本的预制材质时自动显示兼容画面，未知素材局部占位，无需用户先准备资源才能连接。DSH 显示 Agent 账号和同连接网页画面，侧栏保留原生推理、工具与回答。
+插件的 npm 公开版本为 **0.3.0-rc.26**，精确依赖核心 **0.5.7-rc.153**。本文也适用于从本地归档安装的 **0.3.0-rc.28** 托管候选。Mineflayer 默认自动协商协议。网页缺少对应版本的预制材质时会显示兼容画面，侧栏保留 DSH 原生推理、工具和回答。[npm 入口](https://www.npmjs.com/package/@jcs130/dsh-minecraft-agent)
 
-> 官方 DSH **0.2.1-rc.2 / rc.3** 的默认 pnpm registry 安装、主进程／Worker 加载、37 个 MCP 工具与本地知识库查询已验证，见 [npm 验收记录](npm-publish-rc24.json)。共享 Web 页面与隔离原版 1.21.11 画面有独立验证；**尚未实测 Desktop 原生窗口画面**，不把这些结果当成完整桌面端验收。详见[发布记录](registry-release.md)。
-
-采用 DSH Desktop 与 Web 共用的插件契约和同一套构建。插件在同步引导中使用依赖的 Node 原生流模式，无需修改 Desktop 应用归档。Java 1.21.1 是主维护版本，其他协议版本由已安装 Mineflayer 的实际支持决定，不按预制材质包限制连接。不要混用 CLI 与 Desktop 的可执行依赖、profile 锁文件或 node_modules。
+DeepSeek Harness 官方 Windows 安装器的当前版本为 **0.2.2-rc.5**，内置 Node.js 24.21.0 和 pnpm 11.28.5。Desktop 通过 Electron 的 `dsh-app://app` 加载共用 Web 客户端，插件沿用 `web` 客户端入口。桌面程序、Web 命令行和插件有各自的版本号，Desktop 的插件依赖和 profile 锁文件由桌面程序管理。[DeepSeek 官方下载](https://www.deepseek.com/harness/) · [Desktop 更新清单](https://download.deepseek.com/dsh-desk/feeds/win-x64/stable.yml)
 
 ## 安装
 
 在 **Desktop 应用内 → 插件 → 添加插件** 输入：
 
 ```text
-@jcs130/dsh-minecraft-agent@0.3.0-rc.24
+@jcs130/dsh-minecraft-agent@0.3.0-rc.26
 ```
 
-registry 选择 `https://registry.npmjs.org`。支持安装归档 URL 的版本也可使用同字节的固定发行包：
+公开发行安装源可选择 `https://registry.npmjs.org`。测试候选时，在同一输入框填写本地归档，例如
 
 ```text
-https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.24/jcs130-dsh-minecraft-agent-0.3.0-rc.24.tgz
+file:D:/test/jcs130-dsh-minecraft-agent-0.3.0-rc.28.tgz
 ```
 
-发行包包含构建好的 lib/client.js 与宿主适配器；身体与可视化由精确锁定的核心发行包提供。通常直接安装 npm 包即可，无需自行编译。
+安装完成后按「立即启用」，再从侧栏打开 Minecraft。发行包包含已构建的客户端和宿主适配器，身体与可视化由锁定的 Minecraft 核心提供。
 
-Desktop 的 profile 由桌面程序管理，使用应用内插件管理器安装。不要套用普通 Web 的 CLI 安装命令，也不要向 desktop profile 强行写入依赖或关闭宿主保护。
+需要后台托管任务时，安装含托管核心的插件归档，然后在 Minecraft 的「连接」页勾选「启用托管任务」。同一窗口沿用该角色和 DSH 模型配置。[托管任务接入](managed-minecraft.md)
 
 安装后，侧栏 Minecraft 提供首次接入表单：复用 DSH 默认模型，填写服务器与账号，再显式保存并连接。普通离线服无需密码；正版走微软授权；仅登录服需要可选 `/login` 密码。端口和数据目录由插件分配，同账号保留原会话。游戏与决策并排，推理和工具使用 DSH 原生组件，可切换只看游戏。详见[快速接入](quick-start.md)。
 

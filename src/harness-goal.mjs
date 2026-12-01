@@ -10,6 +10,8 @@ export function nativeGoalPluginForMode(native,{continuous,resolveScope,onReady=
       const scopeOf=resolveScope??(await import('@deepseek-ai/dsh-scope')).scopeOf;
       const scope=scopeOf(ctx);if(scope===undefined)throw Error('Continuous goal view requires its agent scope');
       const originalTools=ctx.tools,originalPrompt=ctx.systemPrompt;
+      const goalToolNames=()=> (typeof originalTools.schemas==='function'?originalTools.schemas(scope):originalTools.getAll(scope))
+        .map(tool=>tool.name).filter(name=>['get_goal','create_goal','update_goal'].includes(name));
       const tools=new Proxy(originalTools,{get(target,key){
         if(key==='register')return def=>{
           if(def.name==='get_goal')return originalTools.register({...def,description:'Read the owner-controlled standing goal. This does not pause, finish, replace or resume it; use the available game-stage and bounded event-wait tools for gameplay.'});
@@ -26,11 +28,12 @@ export function nativeGoalPluginForMode(native,{continuous,resolveScope,onReady=
       }});
       const port=new Proxy(ctx,{get(target,key){return key==='tools'?tools:key==='systemPrompt'?systemPrompt:Reflect.get(target,key,target);}});
       await native.apply(port,config);
-      const inherited=originalTools.schemas(scope).filter(t=>['create_goal','update_goal'].includes(t.name)).map(t=>t.name);
+      const inherited=goalToolNames().filter(name=>name!=='get_goal');
       if(inherited.length)originalTools.restrict({deny:inherited});
-      if(originalTools.schemas(scope).some(t=>['create_goal','update_goal'].includes(t.name)))
+      const visible=goalToolNames();
+      if(visible.some(name=>name!=='get_goal'))
         throw Error('The selected preset owns host goal mutations in this agent scope; continuous gameplay requires a read-only host-goal surface');
-      onReady({mode:'owner-read-only',modelGoalTools:originalTools.schemas(scope).filter(t=>['get_goal','create_goal','update_goal'].includes(t.name)).map(t=>t.name),ownerControl:'native-ui-and-api'});
+      onReady({mode:'owner-read-only',modelGoalTools:visible,ownerControl:'native-ui-and-api'});
     }};
 }
 

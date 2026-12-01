@@ -1,6 +1,31 @@
 # 在 DSH 委托托管 Minecraft 任务
 
-在隔离 DSH profile 的 Cordis 配置中添加此插件。使用当前原型的 MC 核心成品启动 MCP。该端口需要列出 `mc_task_agent` 的 `wait` 动作和 `mc_events`。使用和游戏端身份绑定的绝对私有路径保存状态。
+## 从插件直接启用
+
+在 Windows Desktop 的「插件 → 添加插件」中粘贴下方命令里的 HTTPS 安装地址，安装后点「立即启用」。下载失败时可手动下载，再输入 `file:` 加归档的完整路径，例如 `file:D:/Downloads/jcs130-dsh-minecraft-agent-0.3.0-rc.28.tgz`。 [下载 rc.28 一体安装包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.28/jcs130-dsh-minecraft-agent-0.3.0-rc.28.tgz)
+
+```powershell
+dsh plugin --profile web add "https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.28/jcs130-dsh-minecraft-agent-0.3.0-rc.28.tgz"
+```
+
+在 DSH 的「Minecraft → 连接」填写服务器和账号，勾选「启用托管任务」，再点「保存并连接游戏」。已有角色先用「停止并配置」打开同一份设置。安装时由 DSH 获取常规公开依赖。
+
+使用 Minecraft 侧栏的原会话，例如说「把走到附近那棵橡树旁交给托管任务，到了告诉我」。托管任务使用这个角色原来的会话、身体和已选 DSH 模型。插件会初始化随安装包提供的核心，连接仍由现有设置管理。已知动作可继续在同一会话直接编排。仅保存配置不启动游戏或推理。
+
+任务受理后，核心在后台规划并等待原动作回执，DSH 会话可以继续处理交谈。可通过任务原 ID 查询、取消或在重连后复核。默认接入无独立目标验证器，模型完成报告显示为 `reported` 并保留原生动作回执。只有通过配置的事实验证器时才会显示 `completed`。
+
+普通源码安装保留原有直调入口，连接页会显示该安装是否包含托管核心。当前一体包内置固定的核心构建，适用于通用 Java 连接。使用专属服务器包的高级配置应选择对应的托管端点。
+
+维护者可用 Node.js 24 构建同类归档。准备 SHA-256 为 `8272c061000d48f4fe84d61d4f31d21c6ceb3fdf5fd934eaad4ae60fc97a04cc` 的 `agent-mc-world-0.5.7-rc.160-preview.202.managed.2.tgz`，在插件源码目录执行下列命令。
+
+```powershell
+npm ci
+npm run pack:managed -- D:/build/agent-mc-world-0.5.7-rc.160-preview.202.managed.2.tgz D:/build/output
+```
+
+## 高级接入独立 MCP 端点
+
+需要由另一个进程或远端持有身体时，仍可在 DSH profile 的 Cordis 配置中添加独立入口。此模式的 Minecraft MCP 端点需要公开 `mc_task_agent` 的 `wait` 动作和 `mc_events`。确认端点实际声明了能力再连接，并使用与游戏端身份绑定的私有路径保存状态。
 
 ```yaml
 - id: minecraft-managed
