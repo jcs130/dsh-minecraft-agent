@@ -1,13 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,readFile,readdir,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,readdir,rm,rmdir,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {createQuickSetup,attachQuickSetup,setupFields} from '../src/quick-setup.mjs';
 import {conversationDirectory} from '../src/profile-settings.mjs';
-const profileRequire=createRequire(resolve(process.env.MC_DSH_PROFILE??process.env.DSH_RUNTIME??'.','package.json'));
+import { mountFixtureHostConnection } from './fixtures/dsh-connection.mjs';
+const profileRequire=createRequire(resolve(process.env.MC_DSH_PROFILE??'.','package.json'));
 const adapterRequire=createRequire(profileRequire.resolve('@jcs130/dsh-minecraft-agent/package.json'));
 const {parseMinecraftServerAddress}=await import(pathToFileURL(adapterRequire.resolve('agent-mc-world/client')));
 
@@ -191,6 +192,118 @@ test('newSession is honored before any session exists, while ordinary saves do n
   await assert.rejects(f.setup.save({...input,newSession:'true'}),/配置无效/);
 });
 
+test('switching worlds resumes each identity’s selected session, preset, and private notebook scope', async t => {
+  const f = await fixture(t, { listPresets: async () => [{ id: 'alpha-tools' }, { id: 'beta-tools' }] });
+  const saveFile = join(f.directory, 'quick-setup.json');
+  const saved = async () => JSON.parse(await readFile(saveFile, 'utf8'));
+  await f.setup.save({
+    ...input, version: '1.21.11', name: 'Alpha', personality: 'alpha persona', dshPreset: 'alpha-tools',
+    loginPassword: 'alpha-fixture-password',
+  });
+  const alphaDir = (await saved()).config.dataDir;
+  await writeFile(join(alphaDir, 'session-id.txt'), 'alpha-original');
+  await writeFile(join(alphaDir, 'notebook-fixture.json'), 'alpha notebook');
+  await f.setup.save({ ...input, ...f.setup.snapshot().fields, newSession: true });
+  const alpha = (await saved()).config;
+  const alphaConversation = conversationDirectory(alphaDir, alpha.sessionKey);
+  await mkdir(alphaConversation, { recursive: true });
+  await writeFile(join(alphaConversation, 'session-id.txt'), 'alpha-current');
+
+  // The only first-run state an older profile contains is its active config.
+  await f.setup.close();
+  const legacy = await saved();
+  legacy.schema = 'dsh-mc-quick-setup/v1';
+  legacy.config.minecraft.memoryAgentId = 'legacy-alpha-memory-id';
+  await writeFile(saveFile, JSON.stringify(legacy));
+  const upgraded = await createQuickSetup(f.options);
+  t.after(() => upgraded.close());
+  const betaFields = { ...input, address: 'beta.example.test:25565', dshPreset: 'beta-tools', name: 'Beta' };
+  await upgraded.save(betaFields);
+  const beta = (await saved()).config;
+  assert.notEqual(beta.dataDir, alphaDir);
+  assert.equal(beta.minecraft.loginConfigFile, undefined);
+  assert.equal(upgraded.snapshot().fields.personality, '');
+  await writeFile(join(beta.dataDir, 'session-id.txt'), 'beta-current');
+  const alphaSelection = await readFile(join(alphaDir, 'session-selection.json'), 'utf8');
+  assert.ok(!alphaSelection.includes('alpha-fixture-password'));
+
+  await upgraded.close();
+  const recovered = await createQuickSetup(f.options);
+  t.after(() => recovered.close());
+  const { address, username, auth } = input;
+  await assert.rejects(recovered.configure({ address, username, auth, dshPreset: 'beta-tools' }), /原会话已建立/);
+  await recovered.configure({ address, username, auth });
+  await settled(recovered);
+  const returned = f.launches.at(-1);
+  assert.equal(returned.dataDir, alphaDir);
+  assert.equal(returned.sessionKey, alpha.sessionKey);
+  assert.equal(returned.name, 'Alpha');
+  assert.equal(returned.minecraft.version, '1.21.11');
+  assert.equal(returned.dshPreset, 'alpha-tools');
+  assert.equal(returned.minecraft.memoryAgentId, 'legacy-alpha-memory-id');
+  assert.equal(returned.minecraft.loginConfigFile, alpha.minecraft.loginConfigFile);
+  assert.equal(recovered.snapshot().fields.personality, 'alpha persona');
+  assert.equal(await readFile(join(alphaConversation, 'session-id.txt'), 'utf8'), 'alpha-current');
+  assert.equal(await readFile(join(alphaDir, 'session-id.txt'), 'utf8'), 'alpha-original');
+  assert.equal(await readFile(join(alphaDir, 'notebook-fixture.json'), 'utf8'), 'alpha notebook');
+
+  await recovered.stop();
+  await recovered.configure({ address: betaFields.address, username, auth });
+  await settled(recovered);
+  const again = f.launches.at(-1);
+  assert.equal(again.dataDir, beta.dataDir);
+  assert.equal(again.sessionKey, undefined);
+  assert.equal(again.dshPreset, 'beta-tools');
+  assert.equal(again.minecraft.loginConfigFile, undefined);
+  assert.equal(await readFile(join(beta.dataDir, 'session-id.txt'), 'utf8'), 'beta-current');
+});
+
+test('an interrupted switch leaves the current selection authoritative and invalid saved pointers fail closed', async t => {
+  const f = await fixture(t);
+  const saveFile = join(f.directory, 'quick-setup.json');
+  const saved = async () => JSON.parse(await readFile(saveFile, 'utf8')).config;
+  const beta = { ...input, username: 'BetaAgent' };
+  await f.setup.save(beta);
+  const betaPersona = (await saved()).personaFile;
+  await f.setup.save({ ...input, newSession: true });
+  const alpha = await saved();
+  const alphaConversation = conversationDirectory(alpha.dataDir, alpha.sessionKey);
+  await mkdir(alphaConversation, { recursive: true });
+  await writeFile(join(alphaConversation, 'session-id.txt'), 'alpha-current');
+  const before = await readFile(saveFile, 'utf8');
+  await rm(betaPersona);
+  await mkdir(betaPersona);
+  await assert.rejects(f.setup.save(beta), /配置未能保存/);
+  assert.equal(await readFile(saveFile, 'utf8'), before);
+  const pointer = join(alpha.dataDir, 'session-selection.json');
+  const selection = JSON.parse(await readFile(pointer, 'utf8'));
+  assert.equal(selection.sessionKey, alpha.sessionKey);
+
+  await f.setup.close();
+  const recovered = await createQuickSetup(f.options);
+  t.after(() => recovered.close());
+  assert.equal(recovered.snapshot().fields.hasSession, true);
+  await recovered.configure(input);
+  await settled(recovered);
+  assert.equal(f.launches.at(-1).sessionKey, alpha.sessionKey);
+
+  await recovered.stop();
+  await rmdir(betaPersona);
+  await recovered.save(beta);
+  const betaConfig = await readFile(saveFile, 'utf8');
+  const invalidSelections = [
+    { ...selection, identity: 'another-identity' },
+    { ...selection, sessionKey: '../escape' },
+    { ...selection, version: undefined },
+  ];
+  for (const invalid of invalidSelections) {
+    await writeFile(pointer, JSON.stringify(invalid));
+    await assert.rejects(recovered.save(input), /会话指向无法读取/);
+    assert.equal(await readFile(saveFile, 'utf8'), betaConfig);
+    assert.equal(await readFile(join(alphaConversation, 'session-id.txt'), 'utf8'), 'alpha-current');
+  }
+});
+
 test('external knowledge setup preserves an explicit index and its check does not start a model, game or session',async t=>{
   const calls=[],f=await fixture(t,{selection:()=>undefined,knowledge:async(config,args)=>{calls.push({config,args});return{status:'ready',index:{pages:22,chunks:570}};}});
   await f.setup.save({...input,minedojoIndexFile:join(f.directory,'references.sqlite'),minedojoRetrieval:'local-vector'});
@@ -214,10 +327,8 @@ test('owner notebook port attributes user notes and performs no launch; arbitrar
 test('setup Fetch API inherits native DSH owner authorization and only explicitly configured actions write/start',async t=>{
   const req=createRequire(resolve(process.env.DSH_RUNTIME??'.','package.json'));
   const{Context}=await import(pathToFileURL(req.resolve('@deepseek-ai/cordis')));
-  const{HostConnectionService}=await import(pathToFileURL(req.resolve('@deepseek-ai/dsh-client-connection')));
   const f=await fixture(t),root=new Context();
-  const web=await root.plugin({name:'fixture-web',apply(ctx){ctx.provide('webServer',{port:17850});}}).await();
-  const connection=await root.plugin({name:'fixture-connection',apply(ctx){new HostConnectionService(ctx,[],{isAuthenticated:()=>true});}}).await();
+  const disposeConnection=await mountFixtureHostConnection(root,req.resolve);
   let fiber;const effects=[];
   attachQuickSetup({inject:(deps,fn)=>(fiber=root.inject(deps,fn)),effect(fn){effects.push(fn());}},f.setup);await fiber.await();
   const handler=root.get('connection').createSharedFetchHandler('/api'),owner={principal:{kind:'owner'}};
@@ -229,5 +340,5 @@ test('setup Fetch API inherits native DSH owner authorization and only explicitl
     assert.equal((await(await handler.fetch(request('configure',input),owner)).json()).result.ok,true);await settled(f.setup);assert.equal(f.launches.length,1);
     for(const close of effects)await close();assert.equal((await handler.fetch(request('state'),owner)).status,410);
     await fiber.dispose();assert.equal((await handler.fetch(request('state'),owner)).status,404);
-  }finally{await f.setup.close();await fiber.dispose();await connection.dispose();await web.dispose();}
+  }finally{await f.setup.close();await fiber.dispose();await disposeConnection();}
 });

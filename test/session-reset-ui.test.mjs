@@ -56,6 +56,23 @@ test('a live body must be stopped before resetting its session', () => {
   assert.ok(flatten(tree).find(node => node.type === 'button' && text(node) === '停止并修改配置'));
 });
 
+test('an identity switch submits explicit edits and lets the destination load its saved preferences', async () => {
+  const calls = [];
+  const ui = renderSetup({ ...state, fields: {
+    ...state.fields, name: 'Alpha', dshPreset: 'alpha-tools', personality: 'alpha persona', version: '1.21.1',
+  } }, async (kind, config) => { calls.push({ kind, config }); });
+  const tree = flatten(ui.render());
+  tree.find(node => node.type === 'input' && node.props.placeholder === 'mc.example.com:25565')
+    .props.onChange({ target: { value: 'beta.example.test:25565' } });
+  tree.find(node => node.type === 'textarea').props.onChange({ target: { value: 'Go to the new base' } });
+  const save = flatten(ui.render()).find(node => node.type === 'button' && text(node) === '仅保存配置');
+  await save.props.onClick();
+  assert.equal(calls[0].kind, 'save');
+  assert.deepEqual(Object.keys(calls[0].config).sort(), ['address', 'auth', 'goal', 'username']);
+  assert.equal(calls[0].config.address, 'beta.example.test:25565');
+  assert.equal(calls[0].config.goal, 'Go to the new base');
+});
+
 test('shipped plugin settings check the saved external index without a model or connect request',async()=>{
   const calls=[],ui=renderSetup({...state,model:null,fields:{...state.fields,minedojoIndexFile:'D:/datasets/minedojo/wiki.sqlite'}},async(kind,args)=>{
     calls.push({kind,args});return{status:'ready',index:{pages:22,chunks:570}};

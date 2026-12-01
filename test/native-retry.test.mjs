@@ -15,10 +15,11 @@ test('shipped provider policy retries malformed requests finitely and native ret
  const config=yaml.parse(fs.readFileSync(new URL('../examples/harness/deepseek.patch.yml',import.meta.url),'utf8')).find(x=>x.id==='llm-deepseek').config;
  const policy=resolveRetryPolicy(config.retryPolicy),session=Session.create('retry-fixture'),agent={session},events=[];
  let definition,handler;
- const ctx={sessionProjections:{register:d=>{definition=d},stateOf:()=>events.reduce((s,e)=>definition.apply(s,e),definition.init())},
+ const stateOf=()=>events.reduce((s,e)=>definition.apply(s,e),definition.init());
+ const ctx={fiber:{uid:1},sessionProjections:{register:d=>{definition=d;return{stateOf};},stateOf},
   on:(name,h)=>{if(name==='agent/request-error')handler=h},effect(){},logger:{warn(){}}};
  const append=session.append.bind(session);session.append=(...args)=>{const e=append(...args);events.push(e);return e};
- apply(ctx,{}, {random:()=>.5});
+ await apply(ctx,{}, {random:()=>.5});
  assert.equal(policy.mode,'normal');assert.equal(policy.maxRetries,2);
  // Keep the executor real; eliminate wall-clock waiting for this offline fixture.
  const immediate={...policy,initialDelayMs:0,maxDelayMs:0};
@@ -28,7 +29,7 @@ test('shipped provider policy retries malformed requests finitely and native ret
  assert.equal(await handler(payload,async()=>undefined),undefined);
  assert.equal(events.filter(x=>x.type==='llm/retry').length,2);
  // Reinstalling the executor over the same durable attempts cannot reset the allowance.
- apply(ctx,{}, {random:()=>.5});assert.equal(await handler(payload,async()=>undefined),undefined);
+ await apply(ctx,{}, {random:()=>.5});assert.equal(await handler(payload,async()=>undefined),undefined);
  session.append('step/start',{turn:1,step:2});
  for(const code of ['AUTHENTICATION','INVALID_REQUEST','CONTEXT_LENGTH','PERMISSION'])
   assert.equal(await handler({...payload,step:2,failure:{code,message:'offline terminal error'}},async()=>undefined),undefined);
@@ -43,7 +44,7 @@ test('native DeepSeek rejects invalid tool JSON before dispatch and a fresh requ
  const sessions=[];let attempts=0,dispatches=0;
  const server=createServer(async(req,res)=>{
   for await(const _ of req){}sessions.push(req.headers['x-deepseek-harness-session-id']);attempts++;
-  res.writeHead(200,{'content-type':'text/event-stream'});
+  res.writeHead(200,{'content-type':'text/event-stream',connection:'close'});
   const events=[{type:'message_start',message:{usage:{input_tokens:10,cache_read_input_tokens:90}}},
    {type:'content_block_start',index:0,content_block:{type:'tool_use',id:'fixture-tool',name:'mc_fixture',input:{}}},
    {type:'content_block_delta',index:0,delta:{type:'input_json_delta',partial_json:attempts===1?'{"value":':'{"value":1}'}},
@@ -59,7 +60,7 @@ test('native DeepSeek rejects invalid tool JSON before dispatch and a fresh requ
    assert.equal(chunks.at(-1).reason.kind,'tool-calls');
    const block=chunks.find(c=>c.type==='block-end').block;assert.deepEqual(JSON.parse(block.arguments),{value:1});dispatches++;
   };
-  await assert.rejects(execute(),e=>e.code==='MALFORMED_RESPONSE');assert.equal(dispatches,0);
+  await assert.rejects(execute(),e=>e.code==='MALFORMED_RESPONSE');assert.equal(dispatches,0);assert.equal(attempts,1);
   await execute();assert.equal(dispatches,1);assert.equal(attempts,2);assert.deepEqual(sessions,['original-fixture-session','original-fixture-session']);
  }finally{server.closeAllConnections();await new Promise(r=>server.close(r))}
 });

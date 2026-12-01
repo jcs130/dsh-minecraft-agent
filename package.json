@@ -1,6 +1,6 @@
 {
   "name": "@jcs130/dsh-minecraft-agent",
-  "version": "0.3.0-rc.26.managed.1",
+  "version": "0.3.0-rc.27",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jcs130/dsh-minecraft-agent.git"
@@ -149,7 +149,8 @@
     "docs/core-viewer-sync-20261027.md",
     "docs/core-viewer-sync-20261027.json",
     "docs/autonomy-viewer-20261028.json",
-    "docs/release-rc26.md"
+    "docs/release-rc26.md",
+    "docs/release-rc27.md"
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
@@ -157,13 +158,13 @@
     "readable-stream": "4.8.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-scope": "^0.2.0-rc.2 || ^0.2.1-rc.2",
-    "@deepseek-ai/dsh": "^0.2.0-rc.2 || ^0.2.1-rc.2",
-    "@deepseek-ai/dsh-client-connection": "^0.2.0-rc.2 || ^0.2.1-rc.2",
-    "@deepseek-ai/dsh-compaction-basic": "^0.2.0-rc.2 || ^0.2.1-rc.2",
-    "@deepseek-ai/dsh-llm": "^0.2.0-rc.2 || ^0.2.1-rc.2",
-    "@deepseek-ai/dsh-tool-goal": "^0.2.0-rc.2 || ^0.2.1-rc.2",
-    "@deepseek-ai/dsh-tool-skill": "^0.2.0-rc.2 || ^0.2.1-rc.2"
+    "@deepseek-ai/dsh-scope": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3",
+    "@deepseek-ai/dsh": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-connection": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3",
+    "@deepseek-ai/dsh-compaction-basic": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3",
+    "@deepseek-ai/dsh-llm": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3",
+    "@deepseek-ai/dsh-tool-goal": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3",
+    "@deepseek-ai/dsh-tool-skill": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-tool-skill": {
@@ -187,6 +188,6 @@
   },
   "engines": {
     "node": ">=24",
-    "dsh": "^0.2.0-rc.2 || ^0.2.1-rc.2"
+    "dsh": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3"
   }
 }
