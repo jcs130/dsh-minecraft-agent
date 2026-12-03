@@ -6,17 +6,27 @@ import { fileURLToPath } from 'node:url';
 import { extract } from 'tar';
 import { hashManagedCoreArchive, MANAGED_CORE_SOURCE_SHA256, MANAGED_CORE_VERSION } from '../src/managed-core.mjs';
 
-const [coreArg, outputArg] = process.argv.slice(2);
+const [coreArg, outputArg, defaultCoreArg] = process.argv.slice(2);
 const npmCli = process.env.npm_execpath;
-if (!coreArg || !outputArg || process.argv.length !== 4 || !npmCli) {
-  throw Error('Usage: npm run pack:managed -- <accepted agent-mc-world.tgz> <output directory>');
+if (!coreArg || !outputArg || (process.argv.length !== 4 && process.argv.length !== 5) || !npmCli) {
+  throw Error('Usage: npm run pack:managed -- <accepted agent-mc-world.tgz> <output directory> [default agent-mc-world.tgz]');
 }
 const coreArchive = resolve(coreArg);
+const defaultCoreArchive = defaultCoreArg ? resolve(defaultCoreArg) : null;
 const output = resolve(outputArg);
 const repository = fileURLToPath(new URL('../', import.meta.url));
 const manifestVersion = 1;
 if (await hashManagedCoreArchive(coreArchive) !== MANAGED_CORE_SOURCE_SHA256) {
   throw Error('Core archive does not match the pinned managed-core release SHA-256.');
+}
+
+function mergeCoreDependencies(metadata, dependencies) {
+  for (const [name, version] of Object.entries(dependencies)) {
+    if (metadata.dependencies[name] !== undefined && metadata.dependencies[name] !== version) {
+      throw Error(`Core dependency ${name} conflicts with the plugin's pinned version.`);
+    }
+    metadata.dependencies[name] = version;
+  }
 }
 
 const npm = (directory, ...args) => execFileSync(process.execPath, [npmCli, ...args],
@@ -43,11 +53,18 @@ try {
   }
   const pluginManifest = join(plugin, 'package.json');
   const metadata = JSON.parse(await readFile(pluginManifest, 'utf8'));
-  for (const [name, version] of Object.entries(core.dependencies)) {
-    if (metadata.dependencies[name] !== undefined && metadata.dependencies[name] !== version) {
-      throw Error(`Managed dependency ${name} conflicts with the plugin's pinned version.`);
-    }
-    metadata.dependencies[name] = version;
+  mergeCoreDependencies(metadata, core.dependencies);
+  let defaultCoreVersion = metadata.dependencies['agent-mc-world'];
+  if (defaultCoreArchive) {
+    const bundledCore = join(plugin, 'node_modules/agent-mc-world');
+    await mkdir(bundledCore, { recursive: true });
+    await extract({ file: defaultCoreArchive, cwd: bundledCore, strip: 1, strict: true });
+    const defaultCore = JSON.parse(await readFile(join(bundledCore, 'package.json'), 'utf8'));
+    if (defaultCore.name !== 'agent-mc-world') throw Error('Default core archive has the wrong package identity.');
+    mergeCoreDependencies(metadata, defaultCore.dependencies);
+    metadata.dependencies['agent-mc-world'] = defaultCore.version;
+    metadata.bundledDependencies = Array.from(new Set([...(metadata.bundledDependencies ?? []), 'agent-mc-world']));
+    defaultCoreVersion = defaultCore.version;
   }
   await writeFile(pluginManifest, JSON.stringify(metadata, null, 2) + '\n');
   await writeFile(join(assets, 'manifest.json'), JSON.stringify({
@@ -57,7 +74,7 @@ try {
     layout: 'prepared',
   }, null, 2) + '\n');
   const result = pack(plugin, output);
-  console.log(JSON.stringify({ coreVersion: MANAGED_CORE_VERSION, package: result, sha256: await hashManagedCoreArchive(result) }));
+  console.log(JSON.stringify({ coreVersion: MANAGED_CORE_VERSION, defaultCoreVersion, package: result, sha256: await hashManagedCoreArchive(result) }));
 } finally {
   await rm(staging, { recursive: true, force: true });
 }
