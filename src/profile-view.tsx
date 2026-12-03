@@ -1,6 +1,7 @@
 import {useState} from 'react';
 import {NotebookView} from './notebook-view';
-const defaults={address:'',username:'',auth:'offline',version:'auto',name:'',goal:'',personaPreset:'custom',personality:'',backstory:'',initialMemory:'',continuousAutonomy:true,managedGoals:false,mineralVision:false,viewerEnabled:true,listenPublicChat:true,toolProfile:'lean',skinModel:'classic',useLocalSkin:false,notebookMode:'local-vector',minedojoIndexFile:'',minedojoRetrieval:'hybrid',embeddingEndpoint:'',embeddingModel:'',embeddingKeyEnv:'',dshPreset:'',newSession:false};
+import {CharacterCardPanel,CARD_CSS} from './character-card-view';
+const defaults={address:'',username:'',auth:'offline',version:'auto',name:'',goal:'',personaPreset:'custom',personality:'',backstory:'',initialMemory:'',continuousAutonomy:true,managedGoals:false,mineralVision:false,viewerEnabled:true,listenPublicChat:true,toolProfile:'lean',skinModel:'classic',useLocalSkin:false,notebookMode:'local-vector',minedojoIndexFile:'',minedojoRetrieval:'hybrid',embeddingEndpoint:'',embeddingModel:'',embeddingKeyEnv:'',dshPreset:'',newSession:false,characterId:''};
 const tabs=[['connection','连接'],['perception','感知与工具'],['persona','角色与皮肤'],['notebook','服务器笔记'],['plugins','DSH 插件']];
 const identityFields = ['address', 'auth', 'username'];
 function identityAddress(address: string) {
@@ -39,10 +40,13 @@ export function QuickSetupView({state,onAction,onBack}: {state:any;onAction:(act
       if(!valid)throw Error('请选择 64×64 或 64×32 PNG。');setSkin(data.split(',')[1]);updateFields({useLocalSkin:true});
     }catch(e:any){setError(e.message||'无法读取皮肤。');}finally{e.target.value='';}};
   const choose=(id:string)=>{const p=state.personaPresets?.find((p:any)=>p.id===id);updateFields({personaPreset:id,...p?{name:p.name,personality:p.personality,backstory:p.backstory}:{}});};
+  const selectCard=(card:any|null)=>updateFields(card?{characterId:card.id,name:card.name,personaPreset:card.personaPreset,personality:card.personality,
+    backstory:card.backstory,initialMemory:card.initialMemory,skinModel:card.skinModel}:{characterId:'new',name:'',personaPreset:'custom',personality:'',backstory:'',initialMemory:''});
+  const switchingCard=!!state.fields?.hasSession&&!!state.fields?.characterId&&!!fields.characterId&&fields.characterId!==state.fields.characterId;
   const checkReferences=async()=>{if(busy)return;setBusy(true);setError('');setReferenceInfo(undefined);
     try{setReferenceInfo(await onAction('knowledge',{action:'help'}));}catch{setError('索引检查未通过。请先保存配置，核对索引文件与版本；不影响原版知识和服务器笔记。');}finally{setBusy(false);}};
   const preview=skin?'data:image/png;base64,'+skin:state.skinPreview;
-  return <div className="mc-first-run"><style>{CSS}</style>
+  return <div className="mc-first-run"><style>{CSS+CARD_CSS}</style>
     <div className="mc-setup-heading"><div><span className="mc-setup-eyebrow">MINECRAFT × DSH</span><h1>角色、世界与随身笔记</h1></div>{onBack&&<button type="button" onClick={onBack}>返回游戏</button>}</div>
     <p>简单连接，按自己的方式生活。笔记随服务器和角色保存，不依赖透视。</p>
     <div className="mc-setup-model"><span>沿用 DSH 默认模型</span><strong>{state.model?`${state.model.provider} / ${state.model.model}`:'尚未配置，请先在 DSH 选择模型'}</strong><small>安装、配置与本地笔记不发起游戏推理。</small></div>
@@ -70,6 +74,8 @@ export function QuickSetupView({state,onAction,onBack}: {state:any;onAction:(act
         <label>游戏工具集<select value={fields.toolProfile} onChange={field('toolProfile')}><option value="lean">简洁目录 · 按需读取帮助</option><option value="full">完整目录</option></select></label><p className="mc-setup-footnote">实体视线、未加载区域和身体动作的安全检查保持生效。矿透开关不提供完整矿脉真值。</p>
       </>}
       {tab==='persona'&&<>
+        <CharacterCardPanel state={state} fields={fields} onSelect={selectCard} onAction={onAction} disabled={busy||opening}/>
+        {switchingCard&&<p role="status">更换角色卡需要在「连接」中勾选新建会话；原会话、旧角色卡和服务器笔记都会保留。</p>}
         <label>角色预设</label><div className="mc-preset-grid"><button type="button" aria-pressed={fields.personaPreset==='custom'} onClick={()=>choose('custom')}>自定义</button>{state.personaPresets?.map((p:any)=><button key={p.id} type="button" title={p.description} aria-pressed={fields.personaPreset===p.id} onClick={()=>choose(p.id)}>{p.name}</button>)}</div>
         <label>显示名称<input value={fields.name} onChange={field('name')} placeholder="默认使用游戏角色名" maxLength={80}/></label>
         <label>性格与说话方式<textarea value={fields.personality} onChange={field('personality')} rows={5} maxLength={12000} placeholder="例如：好奇、谨慎，喜欢记录发现，习惯简短交流。"/></label>
@@ -91,7 +97,7 @@ export function QuickSetupView({state,onAction,onBack}: {state:any;onAction:(act
         <small>先仅保存配置，再检查；不必连接游戏或配置模型。<a href="https://github.com/jcs130/minecraft-ai-friend/blob/main/packages/agent-mc-world/docs/minedojo-knowledge.md" target="_blank" rel="noopener noreferrer">索引准备与 Agent 使用说明</a></small>
         {referenceInfo&&<p role="status">{referenceInfo.status==='ready'?`索引可读：${referenceInfo.index.pages} 页，${referenceInfo.index.chunks} 个片段。历史资料版本仍需核对。`:'索引未配置或状态未确认。原版知识仍可用。'}</p>}
         <label style={{marginTop:20}}>内置服务器笔记检索<select value={fields.notebookMode} onChange={field('notebookMode')}><option value="local-vector">离线 CPU 词元向量 + 关键词</option><option value="local">仅关键词</option><option value="vector">自定义 embeddings 语义向量</option></select><small>本地笔记始终保留。内置 CPU 向量不下载模型，计算词元相似度，不冒充神经语义模型。</small></label>
-        {fields.notebookMode==='vector'&&<><label>Embeddings 完整地址<input value={fields.embeddingEndpoint} onChange={field('embeddingEndpoint')} maxLength={1000} placeholder="http://127.0.0.1:端口/v1/embeddings"/></label><label>向量模型<input value={fields.embeddingModel} onChange={field('embeddingModel')} maxLength={200}/></label><label>密钥环境变量名<input value={fields.embeddingKeyEnv} onChange={field('embeddingKeyEnv')} maxLength={120} placeholder="可留空；不填写密钥本身"/></label><small>仅在显式记录、同步和查询笔记时调用该服务；故障回退关键词并报告。</small></>}
+        {fields.notebookMode==='vector'&&<><label>Embeddings 完整地址<input value={fields.embeddingEndpoint} onChange={field('embeddingEndpoint')} maxLength={1000} placeholder="http://127.0.0.1:端口/v1/embeddings"/></label><label>向量模型<input value={fields.embeddingModel} onChange={field('embeddingModel')} maxLength={200}/></label><label>密钥环境变量名<input value={fields.embeddingKeyEnv} onChange={field('embeddingKeyEnv')} maxLength={120} placeholder="可留空；不填写密钥本身"/></label><small>仅在显式记录、同步和查询笔记时调用该服务；故障回退关键词并报告。HTTPS 或本机回环的 /embeddings 地址同时用于技能、帮助与经验的统一检索重排。</small></>}
       </>}
     </fieldset>{!opening&&<div className="mc-setup-actions"><button type="button" disabled={busy} onClick={()=>action('save')}>仅保存配置</button><button className="mc-setup-connect" type="submit" disabled={busy||!state.model}>{busy?'处理中…':'保存并连接游戏'}</button></div>}</form>}
     {(error||state.error)&&<p className="mc-setup-error" role="alert">{error||state.error}</p>}{notice&&<p role="status">{notice}</p>}<p className="mc-setup-footnote">凭据留在本机。普通聊天默认公屏；实际入服以认证和世界就绪为准。</p>

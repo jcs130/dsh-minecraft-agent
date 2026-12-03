@@ -1,6 +1,6 @@
 {
   "name": "@jcs130/dsh-minecraft-agent",
-  "version": "0.3.0-rc.30",
+  "version": "0.3.0-rc.31",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jcs130/dsh-minecraft-agent.git"
@@ -72,6 +72,7 @@
     "assets/managed-core/manifest.json",
     "assets/managed-core/package",
     "docs/managed-minecraft.md",
+    "docs/character-cards.md",
     "lib/plugins/harness-bridge.mjs",
     "lib/plugins/native-mcp-outcome.mjs",
     "lib/plugins/harness-permission-recovery.mjs",
@@ -138,6 +139,7 @@
     "lib/plugins/qiandengji-access.mjs",
     "lib/plugins/quick-setup.mjs",
     "lib/plugins/profile-settings.mjs",
+    "lib/plugins/character-cards.mjs",
     "lib/plugins/harness-composition.mjs",
     "bin/join-qiandengji.mjs",
     "docs/qiandengji-invitation.md",

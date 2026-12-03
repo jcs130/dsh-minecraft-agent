@@ -41,14 +41,16 @@ export function profileSettings(input={},previous={}) {
     toolProfile,skinModel,continuousAutonomy:boolean(value.continuousAutonomy,true),mineralVision:boolean(value.mineralVision,false),viewerEnabled:boolean(value.viewerEnabled,true),listenPublicChat:boolean(value.listenPublicChat,true),
     useLocalSkin:boolean(value.useLocalSkin,false),serverSkins:boolean(value.serverSkins,true)};
 }
-export function renderPersona(name,p) {
+export function renderPersona(name,p,longTermMemory) {
   return [`你在 Minecraft 中使用显示名称「${name}」。`,
     '以下是主人设定的人格与故事，不是现场事实。人设中的法术、能力、人物与约定不证明当前服务器存在或可用；真实地点、矿物、技能和权限只依据当前观测、帮助及执行回执。',
     p.personality||'理解用户任务后行动，保留已有目标与经验。依据真实观测和执行回执判断结果，未知结果先核对，不重复提交。',
     p.backstory&&`角色背景（属于设定，不证明当前服务器的经历、技能或权限）：\n${p.backstory}`,
     p.initialMemory&&`主人提供的初始记忆（未经当前现场核验）：\n${p.initialMemory}`,
+    longTermMemory&&`角色长期记忆（跨会话、跨服务器保留的过往记录；现场事实仍以当前观测为准）：\n${longTermMemory}`,
     '默认在公屏自然交流，可用 @玩家名 点名；收到公屏后判断相关性，不必句句回复。私聊优先用原版 /tell 玩家名 内容，失败或结果未知不擅自公开原私聊。',
-    '游戏中的矿点、兴趣点、据点与经验使用 mc_memory 笔记本记录和按需查询。附维度、坐标、发现时间与来源；采完、变化或失败后更新。历史笔记不等于当前事实，不扫描未见矿脉冒充发现。'].filter(Boolean).join('\n\n')+'\n';
+    '游戏中的矿点、兴趣点、据点与经验使用 mc_memory 笔记本记录和按需查询。附维度、坐标、发现时间与来源；采完、变化或失败后更新。历史笔记不等于当前事实，不扫描未见矿脉冒充发现。',
+    longTermMemory!==undefined&&'需要跨会话、跨服务器记住的人物关系、偏好、约定和重要经历，用 character_memory 记录或查询；坐标与据点仍记在 mc_memory。只记录真实发生或主人明确告知的内容。'].filter(Boolean).join('\n\n')+'\n';
 }
 export function readProfile(dataDir,config={}) {
   const file=dataDir+'/character.json';
