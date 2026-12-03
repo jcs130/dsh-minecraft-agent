@@ -2,10 +2,10 @@
 
 ## 从插件直接启用
 
-在 Windows Desktop 的「插件 → 添加插件」中粘贴下方命令里的 HTTPS 安装地址，安装后点「立即启用」。下载失败时可手动下载，再输入 `file:` 加归档的完整路径，例如 `file:D:/Downloads/jcs130-dsh-minecraft-agent-0.3.0-rc.31.tgz`。 [下载 rc.31 一体安装包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.31/jcs130-dsh-minecraft-agent-0.3.0-rc.31.tgz)
+在 Windows Desktop 的「插件 → 添加插件」中粘贴下方命令里的 HTTPS 安装地址，安装后点「立即启用」。下载失败时可手动下载，再输入 `file:` 加归档的完整路径，例如 `file:D:/Downloads/jcs130-dsh-minecraft-agent-0.3.0-rc.32.tgz`。 [下载 rc.32 一体安装包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.32/jcs130-dsh-minecraft-agent-0.3.0-rc.32.tgz)
 
 ```powershell
-dsh plugin --profile web add "https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.31/jcs130-dsh-minecraft-agent-0.3.0-rc.31.tgz"
+dsh plugin --profile web add "https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.32/jcs130-dsh-minecraft-agent-0.3.0-rc.32.tgz"
 ```
 
 在 DSH 的「Minecraft → 连接」填写服务器和账号，勾选「启用托管任务」，再点「保存并连接游戏」。已有角色先用「停止并配置」打开同一份设置。安装时由 DSH 获取常规公开依赖。
@@ -16,11 +16,11 @@ dsh plugin --profile web add "https://github.com/jcs130/dsh-minecraft-agent/rele
 
 普通源码安装保留原有直调入口，连接页会显示该安装是否包含托管核心。当前一体包内置固定的核心构建，适用于通用 Java 连接。使用专属服务器包的高级配置应选择对应的托管端点。
 
-维护者可用 Node.js 24 构建同类归档。准备 SHA-256 为 `2198ef0d902126e2c773f9d69de1e94902d959cc49398de2be8f42532be1cb96` 的 `agent-mc-world-0.5.7-rc.160-preview.220.tgz`（托管与直连共用同一核心），在插件源码目录执行下列命令。
+维护者可用 Node.js 24 构建同类归档。准备 SHA-256 为 `1248b30eadf023ba9d2abf4f39371081f3761e4bb4820801ef61903e3aa5f99e` 的 `agent-mc-world-0.5.7-rc.160-preview.221.tgz`（托管与直连共用同一核心），在插件源码目录执行下列命令。
 
 ```powershell
 npm ci
-npm run pack:managed -- D:/build/agent-mc-world-0.5.7-rc.160-preview.220.tgz D:/build/output D:/build/agent-mc-world-0.5.7-rc.160-preview.220.tgz
+npm run pack:managed -- D:/build/agent-mc-world-0.5.7-rc.160-preview.221.tgz D:/build/output D:/build/agent-mc-world-0.5.7-rc.160-preview.221.tgz
 ```
 
 ## 高级接入独立 MCP 端点
