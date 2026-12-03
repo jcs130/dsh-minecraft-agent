@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -8,6 +8,7 @@ import { prepareDshNativeStreams } from './dsh-native-streams.mjs';
 
 export const MANAGED_CORE_VERSION = '0.5.7-rc.160-preview.222';
 export const MANAGED_CORE_SOURCE_SHA256 = '8f3a761cb0f05495ec5b2e95c08b40c0d2a554c79a19bf2f19b9e2abe4c8ed30';
+export const REQUIRED_CLIENT_CONSOLE_FILES = ['index.html', 'console.css', 'console.js', 'metrics.html', 'metrics.css', 'metrics.js'];
 const bundleUrl = import.meta.url.endsWith('/lib/plugins/managed-core.mjs')
   ? new URL('../../assets/managed-core/', import.meta.url)
   : new URL('../assets/managed-core/', import.meta.url);
@@ -23,6 +24,43 @@ export async function hashManagedCoreArchive(path) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(path)) hash.update(chunk);
   return hash.digest('hex');
+}
+
+export async function assertCoreIncludesViewer(coreDir, label = 'agent-mc-world') {
+  let build;
+  try {
+    build = JSON.parse(await readFile(join(coreDir, 'dist/build.json'), 'utf8'));
+  } catch (error) {
+    throw Error(`CORE_VIEWER_MISSING (${label}): missing or unreadable dist/build.json (${error instanceof Error ? error.message : String(error)}).`);
+  }
+  if (build?.viewer?.included !== true) {
+    throw Error(
+      `CORE_VIEWER_MISSING (${label}): archive was built without web console/viewer (${build?.viewer?.reason ?? 'viewer.included !== true'}). `
+      + 'In agent-mc-world, run node scripts/prepare-viewer.mjs <mc-visual-console-...tgz> and npm run build:release before packing.',
+    );
+  }
+  const consoleDir = join(coreDir, 'dist/runtime/dist/client-console');
+  for (const name of REQUIRED_CLIENT_CONSOLE_FILES) {
+    const file = join(consoleDir, name);
+    if (!existsSync(file)) {
+      throw Error(`CORE_VIEWER_MISSING (${label}): missing web console file dist/runtime/dist/client-console/${name}.`);
+    }
+  }
+  const viewerDir = join(coreDir, 'dist/runtime/dist/viewer');
+  let viewerEntries = [];
+  try {
+    viewerEntries = await readdir(viewerDir);
+  } catch {
+    throw Error(`CORE_VIEWER_MISSING (${label}): missing viewer assets directory dist/runtime/dist/viewer.`);
+  }
+  if (viewerEntries.length === 0) {
+    throw Error(`CORE_VIEWER_MISSING (${label}): viewer assets directory dist/runtime/dist/viewer is empty.`);
+  }
+  return {
+    viewerIncluded: true,
+    viewerCommit: build.viewer.commit ?? null,
+    assetPack: build.viewer.assetPack ?? null,
+  };
 }
 
 async function readManifest() {
