@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { prepareDshNativeStreams } from './dsh-native-streams.mjs';
 
-export const MANAGED_CORE_VERSION = '0.5.7-rc.160-preview.220';
-export const MANAGED_CORE_SOURCE_SHA256 = '2198ef0d902126e2c773f9d69de1e94902d959cc49398de2be8f42532be1cb96';
+export const MANAGED_CORE_VERSION = '0.5.7-rc.160-preview.221';
+export const MANAGED_CORE_SOURCE_SHA256 = '1248b30eadf023ba9d2abf4f39371081f3761e4bb4820801ef61903e3aa5f99e';
 const bundleUrl = import.meta.url.endsWith('/lib/plugins/managed-core.mjs')
   ? new URL('../../assets/managed-core/', import.meta.url)
   : new URL('../assets/managed-core/', import.meta.url);

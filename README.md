@@ -1,6 +1,6 @@
 # DSH Minecraft Agent
 
-**rc.31 托管预发行版**随附匹配的 Minecraft 核心。安装后，在「Minecraft → 连接」勾选「启用托管任务」，即可从同一 DSH 会话派任务并接收回执。[下载和快速安装](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.31)
+**rc.32 托管预发行版**随附匹配的 Minecraft 核心（含持久化临时垫脚清理、`cleanup` 安全走近拆净与工地防杂块优化）。安装后，在「Minecraft → 连接」勾选「启用托管任务」，即可从同一 DSH 会话派任务并接收回执。[下载和快速安装](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.32)
 
 **角色卡（rc.31 起）**：人设、皮肤和长期记忆存成独立角色卡，与服务器账号分开保存；升级插件、重置会话或换服务器时选同一张卡即可延续同一个角色。支持导入导出及 SillyTavern V1/V2/V3 角色卡。[角色卡说明](docs/character-cards.md)
 
