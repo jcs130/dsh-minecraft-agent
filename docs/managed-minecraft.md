@@ -18,10 +18,14 @@ dsh plugin --profile web add "https://github.com/jcs130/dsh-minecraft-agent/rele
 
 维护者可用 Node.js 24 构建同类归档。准备 SHA-256 为 `8f3a761cb0f05495ec5b2e95c08b40c0d2a554c79a19bf2f19b9e2abe4c8ed30` 的 `agent-mc-world-0.5.7-rc.160-preview.222.tgz`（托管与直连共用同一核心），在插件源码目录执行下列命令。
 
+> **必须包含网页控制台与 3D 查看器资产**：传入的 `agent-mc-world-*.tgz` 必须先通过 `node scripts/prepare-viewer.mjs <mc-visual-console-java-1.21.1-fa702804-compatible.tgz>` 与 `npm run build:release`（禁止使用 `build:engine` / `--without-viewer`）。`pack:managed` 会校验 `dist/build.json` 中的 `viewer.included`、非空的控制台和查看器文件，以及查看器与材质的 Minecraft 版本。
+
 ```powershell
 npm ci
 npm run pack:managed -- D:/build/agent-mc-world-0.5.7-rc.160-preview.222.tgz D:/build/output D:/build/agent-mc-world-0.5.7-rc.160-preview.222.tgz
 ```
+
+在独立的 DSH profile 安装成品后，从插件源码目录运行 `node scripts/verify-installed-core.mjs <DSH profile 绝对路径> --require-managed-core`，核对一体包的核心清单、版本和两份可视化资源。
 
 ## 高级接入独立 MCP 端点
 

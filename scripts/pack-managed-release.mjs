@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extract } from 'tar';
-import { hashManagedCoreArchive, MANAGED_CORE_SOURCE_SHA256, MANAGED_CORE_VERSION } from '../src/managed-core.mjs';
+import { assertCoreIncludesViewer, hashManagedCoreArchive, MANAGED_CORE_SOURCE_SHA256, MANAGED_CORE_VERSION } from '../src/managed-core.mjs';
 
 const [coreArg, outputArg, defaultCoreArg] = process.argv.slice(2);
 const npmCli = process.env.npm_execpath;
@@ -51,6 +51,7 @@ try {
   if (core.name !== 'agent-mc-world' || core.version !== MANAGED_CORE_VERSION) {
     throw Error('Archive has the wrong core package identity.');
   }
+  const managedViewer = await assertCoreIncludesViewer(prepared, 'assets/managed-core/package');
   const pluginManifest = join(plugin, 'package.json');
   const metadata = JSON.parse(await readFile(pluginManifest, 'utf8'));
   mergeCoreDependencies(metadata, core.dependencies);
@@ -61,6 +62,7 @@ try {
     await extract({ file: defaultCoreArchive, cwd: bundledCore, strip: 1, strict: true });
     const defaultCore = JSON.parse(await readFile(join(bundledCore, 'package.json'), 'utf8'));
     if (defaultCore.name !== 'agent-mc-world') throw Error('Default core archive has the wrong package identity.');
+    await assertCoreIncludesViewer(bundledCore, 'node_modules/agent-mc-world');
     mergeCoreDependencies(metadata, defaultCore.dependencies);
     metadata.dependencies['agent-mc-world'] = defaultCore.version;
     metadata.bundledDependencies = Array.from(new Set([...(metadata.bundledDependencies ?? []), 'agent-mc-world']));
@@ -72,9 +74,10 @@ try {
     version: MANAGED_CORE_VERSION,
     sourceSHA256: MANAGED_CORE_SOURCE_SHA256,
     layout: 'prepared',
+    viewerIncluded: managedViewer.viewerIncluded,
   }, null, 2) + '\n');
   const result = pack(plugin, output);
-  console.log(JSON.stringify({ coreVersion: MANAGED_CORE_VERSION, defaultCoreVersion, package: result, sha256: await hashManagedCoreArchive(result) }));
+  console.log(JSON.stringify({ coreVersion: MANAGED_CORE_VERSION, defaultCoreVersion, viewerIncluded: managedViewer.viewerIncluded, package: result, sha256: await hashManagedCoreArchive(result) }));
 } finally {
   await rm(staging, { recursive: true, force: true });
 }
