@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {GoalWrapUp,prepareOperatorGoal,settleHostGoal} from '../src/harness-goal.mjs';
+import {GoalWrapUp,prepareOperatorGoal,settleHostGoal,canRejectPreStep} from '../src/harness-goal.mjs';
 import {selectTools} from '../src/harness-budget.mjs';
 import {minecraftPlanningGuidance} from '../src/harness-composition.mjs';
 import {createRequire} from 'node:module';
@@ -68,4 +68,20 @@ test('the official tool runtime denies post-goal side effects before invoking th
   gate.close(1,goal);const denied=await run('after-close');assert.equal(denied.isError,true);assert.equal(bodies,1);
   gate.admit({turn:2,messages:[]},goal);assert.equal((await run('next-real-turn')).isError,false);assert.equal(bodies,2);
  }finally{await ctx.fiber.dispose();}
+});
+
+test('canRejectPreStep blocks rejection only for goal rounds whose goal is still active and armed', () => {
+  const goalPrompt = { messages: [{ source: { kind: 'goal', round: 1 } }] };
+  const userPrompt = { messages: [{ source: { kind: 'user' } }] };
+  assert.equal(canRejectPreStep(goalPrompt, { phase: 'active', activation: 'armed' }), false);
+  for (const goal of [
+    undefined,
+    { phase: 'active', activation: 'disarmed' },
+    { phase: 'paused', activation: 'disarmed' },
+    { phase: 'complete', activation: 'disarmed' },
+    { phase: 'blocked', activation: 'disarmed' },
+  ]) {
+    assert.equal(canRejectPreStep(goalPrompt, goal), true);
+  }
+  assert.equal(canRejectPreStep(userPrompt, { phase: 'active', activation: 'armed' }), true);
 });
