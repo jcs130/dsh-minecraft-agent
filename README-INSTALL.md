@@ -1,6 +1,6 @@
 # 安装 DSH Minecraft Agent
 
-需要在同一个 DSH 会话后台派发 Minecraft 任务时，请用 rc.32 一体安装包。[下载和快速安装](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.32) · [托管任务使用说明](docs/managed-minecraft.md)
+需要在同一个 DSH 会话后台派发 Minecraft 任务时，请用 rc.33 一体安装包。[下载和快速安装](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.33) · [托管任务使用说明](docs/managed-minecraft.md)
 
 ## 从 npm 安装直连版
 
