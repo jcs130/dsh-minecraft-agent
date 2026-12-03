@@ -56,12 +56,24 @@ export function apply(ctx: any) {
       return () => { controller.abort();clearTimeout(timer);stop(); };
     },[attempt]);
     const setupAction=async(action:string,config?:any)=>{
+      if(action==='stop'){
+        // Release the UI's retained session reference BEFORE asking the host to tear down the agent.
+        setBinding(undefined);
+        await new Promise(resolve=>setTimeout(resolve,60));
+      }else if(['configure','retry','connect'].includes(action)){
+        setBinding(undefined);
+      }
       const result=await ctx.connection.rpc.call('/api','mc-harness/setup',{action,config});
       if(!result.ok)throw Error(result.error?.message||'配置操作未确认。');
       if(['notebook','knowledge'].includes(action))return result.value;
       if(action==='card'){if(result.value?.state)setSetup(result.value.state);return result.value;}
-      setSetup(result.value);if(action==='stop')setBinding(undefined);
-      if(['configure','retry'].includes(action)){setShowSettings(false);setAttempt(value=>value+1);}
+      if(action==='update'){
+        if(result.value?.state)setSetup(result.value.state);
+        if(result.value?.update?.installedVersion)setBinding(undefined);
+        return result.value;
+      }
+      setSetup(result.value);
+      if(['configure','retry','connect'].includes(action)){setShowSettings(false);setAttempt(value=>value+1);}
       return result.value;
     };
     if(setup&&(showSettings||!binding))return <div style={{height:'100%',overflow:'auto',background:'#10151b'}}><QuickSetupView state={setup} onAction={setupAction} onBack={binding?()=>setShowSettings(false):undefined}/></div>;

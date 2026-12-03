@@ -79,6 +79,9 @@ test('managed opt-in requires an assembled core and a missing bundle on restore 
   const recovered = await createQuickSetup(f.options);
   t.after(() => recovered.close());
   recovered.resume();
+  assert.equal(recovered.snapshot().phase, 'configured');
+  assert.equal(f.launches.length, 1);
+  recovered.connect();
   const rejected = await settled(recovered);
   assert.equal(rejected.phase, 'failed');
   assert.match(rejected.error, /包含托管核心/);
@@ -96,8 +99,9 @@ test('continuous versus bounded autonomy survives host recovery without a new ac
   const original=f.launches.at(-1);assert.equal(original.autonomy.mode,'bounded');
   await f.setup.close();
   const recovered=await createQuickSetup(f.options);t.after(()=>recovered.close());
-  recovered.resume();await settled(recovered);
-  assert.equal(f.launches.at(-1).autonomy.mode,'bounded');assert.equal(recovered.snapshot().fields.continuousAutonomy,false);
+  recovered.resume();assert.equal(f.launches.length,1);assert.equal(recovered.snapshot().phase,'configured');
+  recovered.connect();await settled(recovered);
+  assert.equal(f.launches.length,2);assert.equal(f.launches.at(-1).autonomy.mode,'bounded');assert.equal(recovered.snapshot().fields.continuousAutonomy,false);
   await recovered.stop();
   await recovered.configure({...input,goal:'自主生存',continuousAutonomy:true});await settled(recovered);
   const continued=f.launches.at(-1);assert.equal(continued.autonomy.mode,'continuous');
@@ -128,12 +132,18 @@ test('explicit connect reuses DSH model/effort, true context limit and a stable 
   assert.equal(state.fields.hasLoginPassword,true);assert.equal((await readFile(join(c.dataDir,'server-login.password'),'utf8')),'private-fixture-secret');
   await assert.rejects(f.setup.configure(input),/SETUP_BUSY/);assert.equal(f.launches.length,1);
 });
-test('restart keeps original data/session scope and resolves the then-current DSH route without duplicating credentials',async t=>{
+test('restart keeps original data/session scope and defaults to no auto-connect unless opted in',async t=>{
   const f=await fixture(t);await f.setup.configure({...input,loginPassword:'another-secret'});await settled(f.setup);const old=f.launches[0];await f.setup.close();
   const calls=[];const next=await createQuickSetup({...f.options,selection:()=>({provider:'new-default',model:'new-model'}),launch:c=>{calls.push(c);return{ready:Promise.resolve(),async dispose(){}};}});
-  t.after(()=>next.close());assert.equal(calls.length,0);next.resume();await settled(next);
+  t.after(()=>next.close());assert.equal(calls.length,0);
+  next.resume();assert.equal(calls.length,0);assert.equal(next.snapshot().phase,'configured');
+  next.connect();await settled(next);
   assert.equal(calls.length,1);assert.equal(calls[0].dataDir,old.dataDir);assert.equal(calls[0].provider,'new-default');assert.equal(calls[0].model,'new-model');assert.equal(calls[0].reasoningEffort,undefined);
   assert.equal(next.snapshot().fields.hasLoginPassword,true);assert.ok(!JSON.stringify(next.snapshot()).includes('another-secret'));
+  await next.stop();await next.configure({...input,autoConnectOnStartup:true});await settled(next);assert.equal(calls.length,2);
+  await next.close();
+  const autoCalls=[];const optedIn=await createQuickSetup({...f.options,selection:()=>({provider:'new-default',model:'new-model'}),launch:c=>{autoCalls.push(c);return{ready:Promise.resolve(),async dispose(){}};}});
+  t.after(()=>optedIn.close());optedIn.resume();await settled(optedIn);assert.equal(autoCalls.length,1);
 });
 
 test('reconfiguration preserves the same identity scope and isolates a different account without inheriting its password',async t=>{
@@ -395,4 +405,90 @@ test('setup Fetch API inherits native DSH owner authorization and only explicitl
     for(const close of effects)await close();assert.equal((await handler.fetch(request('state'),owner)).status,410);
     await fiber.dispose();assert.equal((await handler.fetch(request('state'),owner)).status,404);
   }finally{await f.setup.close();await fiber.dispose();await disposeConnection();}
+});
+
+test('reconfiguration serializes async teardown before restart, surfaces SESSION_IN_USE and sanitized errors, and wires system1 + updater', async t => {
+  const order = [];
+  let releaseDispose;
+  let mode = 'slow-dispose';
+  const f = await fixture(t, {
+    listModels: async () => [{ provider: 'deepseek', providerLabel: 'DeepSeek', model: 'deepseek-flash', modelLabel: 'Flash' }],
+    updater: {
+      status: () => ({ currentVersion: '0.3.0-rc.33', updateAvailable: true, latest: { version: '0.3.0-rc.34' }, phase: 'idle', canAutoInstall: true }),
+      async check() { return { currentVersion: '0.3.0-rc.33', updateAvailable: true, latest: { version: '0.3.0-rc.34' }, phase: 'idle', canAutoInstall: true }; },
+      async install() { return { currentVersion: '0.3.0-rc.33', updateAvailable: false, installedVersion: '0.3.0-rc.34', phase: 'applied', canAutoInstall: true }; },
+      async maybeAutoCheck() {},
+    },
+    launch: config => {
+      order.push(`launch:${config.provider}/${config.model}:sys1=${config.system1?.mode}:${config.system1?.protocol ?? ''}`);
+      if (mode === 'session-in-use') {
+        return { ready: Promise.reject(Error('SESSION_IN_USE')), async dispose() { order.push('dispose:err'); } };
+      }
+      if (mode === 'plain-error') {
+        return { ready: Promise.reject(Error('Paper Connection throttled')), async dispose() {} };
+      }
+      if (mode === 'slow-dispose') {
+        return {
+          ready: Promise.resolve(),
+          async dispose() {
+            order.push('dispose:start');
+            await new Promise(resolve => { releaseDispose = resolve; });
+            order.push('dispose:done');
+          },
+        };
+      }
+      return { ready: Promise.resolve(), async dispose() { order.push('dispose:fast'); } };
+    },
+  });
+  t.after(() => { releaseDispose?.(); });
+
+  const described = await f.setup.describe();
+  assert.equal(described.dshModels.length, 1);
+  assert.equal(described.fields, null);
+  assert.equal(described.update.latest.version, '0.3.0-rc.34');
+
+  await f.setup.configure({ ...input, mainModelProvider: 'deepseek', mainModelId: 'deepseek-reasoner' });
+  await settled(f.setup);
+  assert.equal(f.setup.snapshot().fields.system1Mode, 'off');
+  assert.equal(f.setup.snapshot().fields.mainModelProvider, 'deepseek');
+  assert.equal(f.setup.snapshot().fields.mainModelId, 'deepseek-reasoner');
+
+  const stopping = f.setup.stop();
+  for (let i = 0; i < 40 && !releaseDispose; i++) await new Promise(r => setTimeout(r, 5));
+  releaseDispose();
+  await stopping;
+  await f.setup.configure({ ...input, mainModelProvider: '', mainModelId: '', system1Mode: 'custom', system1Protocol: 'native', system1Endpoint: 'http://127.0.0.1:8000', system1Model: 'jev-latest', system1ApiKeyEnv: 'MC_DECIDER_KEY', system1TimeoutMs: 1200 });
+  await settled(f.setup);
+  const idxDisposeDone = order.indexOf('dispose:done');
+  const idxSecondLaunch = order.indexOf('launch:existing-dsh/existing-model:sys1=custom:native');
+  assert.ok(idxDisposeDone >= 0 && idxSecondLaunch > idxDisposeDone);
+
+  releaseDispose = null;
+  const stopping2 = f.setup.stop();
+  for (let i = 0; i < 40 && !releaseDispose; i++) await new Promise(r => setTimeout(r, 5));
+  releaseDispose?.();
+  await stopping2;
+  mode = 'session-in-use';
+  await f.setup.configure(input);
+  const busyState = await settled(f.setup);
+  assert.equal(busyState.phase, 'failed');
+  assert.match(busyState.error, /原会话正被 DSH 其他窗口占用/);
+
+  mode = 'plain-error';
+  f.setup.retry();
+  const plainErrState = await settled(f.setup);
+  assert.equal(plainErrState.phase, 'failed');
+  assert.match(plainErrState.error, /Paper Connection throttled/);
+
+  const upd = await f.setup.update({ op: 'install' });
+  assert.equal(upd.update.phase, 'applied');
+  assert.equal(upd.update.installedVersion, '0.3.0-rc.34');
+
+  // Explicit per-character System 2 override works even when DSH global default selection is absent.
+  const noDefault = await fixture(t, { selection: () => undefined });
+  await noDefault.setup.configure({ ...input, mainModelProvider: 'custom-dsh', mainModelId: 'qwen-max' });
+  await settled(noDefault.setup);
+  assert.equal(noDefault.launches[0].provider, 'custom-dsh');
+  assert.equal(noDefault.launches[0].model, 'qwen-max');
+  assert.equal(noDefault.launches[0].system1.mode, 'off');
 });

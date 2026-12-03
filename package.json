@@ -1,6 +1,6 @@
 {
   "name": "@jcs130/dsh-minecraft-agent",
-  "version": "0.3.0-rc.33",
+  "version": "0.3.0-rc.34",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jcs130/dsh-minecraft-agent.git"
@@ -69,6 +69,8 @@
     "lib/plugins/managed-minecraft.mjs",
     "lib/plugins/managed-core.mjs",
     "lib/plugins/harness-managed-goals.mjs",
+    "lib/plugins/harness-system1.mjs",
+    "lib/plugins/plugin-updater.mjs",
     "assets/managed-core/manifest.json",
     "assets/managed-core/package",
     "docs/managed-minecraft.md",

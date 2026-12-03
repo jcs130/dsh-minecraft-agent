@@ -13,6 +13,37 @@ const text=(value,max=12000)=>{
   return value.trim();
 };
 const boolean=(value,fallback)=>{if(value===undefined)return fallback;if(typeof value!=='boolean')throw Error('INVALID_PROFILE');return value;};
+const integer=(value,fallback,min,max)=>{
+  if(value===undefined||value==='')return fallback;
+  const parsed=typeof value==='number'?value:typeof value==='string'&&/^\d+$/.test(value.trim())?Number(value.trim()):NaN;
+  if(!Number.isInteger(parsed)||parsed<min||parsed>max)throw Error('INVALID_PROFILE');
+  return parsed;
+};
+function mainModelSettings(value){
+  const mainModelProvider=text(value.mainModelProvider??'',120),mainModelId=text(value.mainModelId??'',200);
+  if(Boolean(mainModelProvider)!==Boolean(mainModelId))throw Error('INVALID_PROFILE');
+  return {mainModelProvider,mainModelId};
+}
+function system1Settings(value){
+  const system1Mode=value.system1Mode??'off';
+  if(!['off','custom'].includes(system1Mode))throw Error('INVALID_PROFILE');
+  const system1Protocol=value.system1Protocol??'native';
+  if(!['native','openai-chat','openai-responses'].includes(system1Protocol))throw Error('INVALID_PROFILE');
+  const system1Endpoint=text(value.system1Endpoint??'',1000),system1Model=text(value.system1Model??'',200),system1ApiKeyEnv=text(value.system1ApiKeyEnv??'',120);
+  if(system1ApiKeyEnv&&!/^[A-Za-z_][A-Za-z0-9_]*$/.test(system1ApiKeyEnv))throw Error('INVALID_PROFILE');
+  if(system1Endpoint){
+    let u;try{u=new URL(system1Endpoint);}catch{throw Error('INVALID_PROFILE');}
+    if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.search||u.hash)throw Error('INVALID_PROFILE');
+    const cleanPath=u.pathname.replace(/\/$/u,'');
+    if(system1Mode==='custom'&&system1Protocol==='openai-chat'&&!cleanPath.endsWith('/chat/completions'))throw Error('INVALID_PROFILE');
+    if(system1Mode==='custom'&&system1Protocol==='openai-responses'&&!cleanPath.endsWith('/responses'))throw Error('INVALID_PROFILE');
+  }
+  if(system1Mode==='custom'&&(!system1Endpoint||(system1Protocol!=='native'&&!system1Model)))throw Error('INVALID_PROFILE');
+  const system1TimeoutMs=integer(value.system1TimeoutMs,1200,200,5000);
+  const system1CombatMode=value.system1CombatMode??'off';
+  if(!['off','shadow','act'].includes(system1CombatMode))throw Error('INVALID_PROFILE');
+  return {system1Mode,system1Protocol,system1Endpoint,system1Model,system1ApiKeyEnv,system1TimeoutMs,system1CombatMode};
+}
 export function personaPresets(){return [
   ['naruto','鸣人','热血、直率，重视同伴'],['kirito','桐人','冷静、简洁，先观察再行动'],['edward','爱德华','好奇、理性，重视代价与规律'],
 ].map(([id,name,description])=>({id,name,description,personality:text(readFileSync(new URL(id+'.persona.md',files),'utf8')),
@@ -33,13 +64,19 @@ export function profileSettings(input={},previous={}) {
   if(minedojoIndexFile&&!isAbsolute(minedojoIndexFile)||!['hybrid','lexical','local-vector'].includes(minedojoRetrieval))throw Error('INVALID_PROFILE');
   const embeddingEndpoint=text(value.embeddingEndpoint??'',1000),embeddingModel=text(value.embeddingModel??'',200),embeddingKeyEnv=text(value.embeddingKeyEnv??'',120);
   if(embeddingKeyEnv&&!/^[A-Za-z_][A-Za-z0-9_]*$/.test(embeddingKeyEnv))throw Error('INVALID_PROFILE');
-  if(embeddingEndpoint){const u=new URL(embeddingEndpoint);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.search||u.hash)throw Error('INVALID_PROFILE');}
+  if(embeddingEndpoint){let u;try{u=new URL(embeddingEndpoint);}catch{throw Error('INVALID_PROFILE');}if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.search||u.hash)throw Error('INVALID_PROFILE');}
   if(notebookMode==='vector'&&(!embeddingEndpoint||!embeddingModel))throw Error('INVALID_PROFILE');
   const toolProfile=value.toolProfile??'lean',skinModel=value.skinModel??'classic';
   if(!['lean','full'].includes(toolProfile)||!['classic','slim'].includes(skinModel))throw Error('INVALID_PROFILE');
+  const updateChannel=value.updateChannel??'prerelease';
+  if(!['prerelease','stable'].includes(updateChannel))throw Error('INVALID_PROFILE');
   return {personaPreset,personality,backstory,initialMemory,dshPreset,notebookMode,minedojoIndexFile,minedojoRetrieval,embeddingEndpoint,embeddingModel,embeddingKeyEnv,
-    toolProfile,skinModel,continuousAutonomy:boolean(value.continuousAutonomy,true),mineralVision:boolean(value.mineralVision,false),viewerEnabled:boolean(value.viewerEnabled,true),listenPublicChat:boolean(value.listenPublicChat,true),
-    useLocalSkin:boolean(value.useLocalSkin,false),serverSkins:boolean(value.serverSkins,true)};
+    toolProfile,skinModel,continuousAutonomy:boolean(value.continuousAutonomy,true),autoConnectOnStartup:boolean(value.autoConnectOnStartup,false),
+    mineralVision:boolean(value.mineralVision,false),viewerEnabled:boolean(value.viewerEnabled,true),listenPublicChat:boolean(value.listenPublicChat,true),
+    useLocalSkin:boolean(value.useLocalSkin,false),serverSkins:boolean(value.serverSkins,true),
+    ...mainModelSettings(value),
+    ...system1Settings(value),
+    autoCheckUpdates:boolean(value.autoCheckUpdates,true),autoInstallUpdates:boolean(value.autoInstallUpdates,false),updateChannel};
 }
 export function renderPersona(name,p,longTermMemory) {
   return [`你在 Minecraft 中使用显示名称「${name}」。`,
@@ -54,11 +91,20 @@ export function renderPersona(name,p,longTermMemory) {
 }
 export function readProfile(dataDir,config={}) {
   const file=dataDir+'/character.json';
-  if(existsSync(file))return profileSettings({serverSkins:config.minecraft?.remoteTextures??true,listenPublicChat:config.wake?.publicChat??true,...JSON.parse(readFileSync(file,'utf8'))});
+  const legacySystem1 = config.system1 ? {
+    system1Mode: config.system1.mode === 'custom' ? 'custom' : 'off',
+    system1Protocol: config.system1.protocol,
+    system1Endpoint: config.system1.endpoint,
+    system1Model: config.system1.model,
+    system1ApiKeyEnv: config.system1.apiKeyEnv,
+    system1TimeoutMs: config.system1.timeoutMs,
+    system1CombatMode: config.system1.combatMode,
+  } : {};
+  if(existsSync(file))return profileSettings({serverSkins:config.minecraft?.remoteTextures??true,listenPublicChat:config.wake?.publicChat??true,...legacySystem1,...JSON.parse(readFileSync(file,'utf8'))});
   // Legacy hand-written persona is retained as custom text until the owner explicitly saves edits.
   return profileSettings({personality:config.personaFile&&existsSync(config.personaFile)?readFileSync(config.personaFile,'utf8'):'',
     minedojoIndexFile:config.minecraft?.knowledge?.minedojo?.indexFile??'',minedojoRetrieval:config.minecraft?.knowledge?.minedojo?.retrieval??'hybrid',
     mineralVision:config.minecraft?.perception?.mineralVision??false,viewerEnabled:config.minecraft?.viewerPort!==0,listenPublicChat:config.wake?.publicChat??true,
     notebookMode:config.minecraft?.memory?.mode==='local-vector'?'local-vector':'local',dshPreset:config.dshPreset??'',
-    toolProfile:config.tools?.profile??'lean',skinModel:config.minecraft?.skinModel??'classic',useLocalSkin:config.minecraft?.localSkinEnabled??false,serverSkins:config.minecraft?.remoteTextures??true});
+    toolProfile:config.tools?.profile??'lean',skinModel:config.minecraft?.skinModel??'classic',useLocalSkin:config.minecraft?.localSkinEnabled??false,serverSkins:config.minecraft?.remoteTextures??true,...legacySystem1});
 }

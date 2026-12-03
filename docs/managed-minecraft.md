@@ -2,10 +2,10 @@
 
 ## 从插件直接启用
 
-在 Windows Desktop 的「插件 → 添加插件」中粘贴下方命令里的 HTTPS 安装地址，安装后点「立即启用」。下载失败时可手动下载，再输入 `file:` 加归档的完整路径，例如 `file:D:/Downloads/jcs130-dsh-minecraft-agent-0.3.0-rc.33.tgz`。 [下载 rc.33 一体安装包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.33/jcs130-dsh-minecraft-agent-0.3.0-rc.33.tgz)
+在 Windows Desktop 的「插件 → 添加插件」中粘贴下方命令里的 HTTPS 安装地址，安装后点「立即启用」。下载失败时可手动下载，再输入 `file:` 加归档的完整路径，例如 `file:D:/Downloads/jcs130-dsh-minecraft-agent-0.3.0-rc.34.tgz`。 [下载 rc.34 一体安装包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.34/jcs130-dsh-minecraft-agent-0.3.0-rc.34.tgz)
 
 ```powershell
-dsh plugin --profile web add "https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.33/jcs130-dsh-minecraft-agent-0.3.0-rc.33.tgz"
+dsh plugin --profile web add "https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.34/jcs130-dsh-minecraft-agent-0.3.0-rc.34.tgz"
 ```
 
 在 DSH 的「Minecraft → 连接」填写服务器和账号，勾选「启用托管任务」，再点「保存并连接游戏」。已有角色先用「停止并配置」打开同一份设置。安装时由 DSH 获取常规公开依赖。

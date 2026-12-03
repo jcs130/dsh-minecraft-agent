@@ -216,3 +216,37 @@ test('native DSH patch composition keeps one configured body and a passive front
   assert.equal(configured.find(row=>row.id==='mc-frontend').name,'@jcs130/dsh-minecraft-agent');
   assert.deepEqual(warnings,[]);
 });
+test('openHostConsole cleanly unregisters Fetch routes on close so stop and restart never collide', async () => {
+  const req = createRequire(resolve(process.env.DSH_RUNTIME ?? '.', 'package.json'));
+  const { Context } = await import(pathToFileURL(req.resolve('@deepseek-ai/cordis')));
+  const root = new Context();
+  const disposeConnection = await mountFixtureHostConnection(root, req.resolve);
+  const owner = { principal: { kind: 'owner' } };
+  const handler = root.get('connection').createSharedFetchHandler('/api');
+  const discover = () => new Request('http://localhost/api/mc-harness/panel-info', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'client-request', rpcId: 'lifecycle-check', method: 'mc-harness/panel-info', payload: {} }),
+  });
+  try {
+    for (const [sess, port] of [['sess-1', 17911], ['sess-2', 17912]]) {
+      let panel;
+      const child = root.plugin({
+        name: `child-${sess}`,
+        apply: async scoped => {
+          scoped.effect(() => async () => { await panel?.close(); });
+          panel = await openHostConsole(scoped, async () => ({ url: `http://127.0.0.1:${port}/`, close: async () => {} }), sess);
+        },
+      });
+      await child.await();
+      await new Promise(r => setTimeout(r, 30));
+      const res = await (await handler.fetch(discover(), owner)).json();
+      assert.equal(res.result.value.sessionId, sess);
+      assert.equal(res.result.value.url, `http://127.0.0.1:${port}/`);
+      await child.dispose();
+      assert.equal((await handler.fetch(discover(), owner)).status, 404);
+    }
+  } finally {
+    await disposeConnection();
+  }
+});
