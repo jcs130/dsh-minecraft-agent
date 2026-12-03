@@ -20,7 +20,7 @@ import { minecraftCompactionBackend } from './harness-compaction.mjs';
 import { AppendOnlyFactsContext,installTextReadRecovery } from './harness-context.mjs';
 import { evidenceCompactionBackend } from './harness-handoff.mjs';
 import { qiandengjiAccess, verifyQiandengjiConnection, publicAccessState } from './qiandengji-access.mjs';
-import { activateConfiguredGoal, applyGoalControl, prepareOperatorGoal, settleHostGoal, GoalWrapUp, gameGoalCompletesSession, installContinuousGoalAuthority, nativeGoalPluginForMode } from './harness-goal.mjs';
+import { activateConfiguredGoal, applyGoalControl, prepareOperatorGoal, settleHostGoal, GoalWrapUp, gameGoalCompletesSession, installContinuousGoalAuthority, nativeGoalPluginForMode, canRejectPreStep } from './harness-goal.mjs';
 import {PermissionRecovery,installPermissionRecovery} from './harness-permission-recovery.mjs';
 import {createQuickSetup,attachQuickSetup} from './quick-setup.mjs';
 import {composeMinecraftAgent,constrainMinecraftTools,minecraftPlanningGuidance} from './harness-composition.mjs';
@@ -460,12 +460,23 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
     agentCtx.on('agent/pre-step', async (payload, next) => {
       if (paused) throw Error('Minecraft is paused');
       continuation.bindArmed(currentGoal());
-      if (!goalWrapUp.admit(payload, currentGoal())) return { kind: 'reject' };
-      if (!continuation.beforeStep(payload.turn, { goals: ctx.goals, agent: payload.agent })) return { kind: 'reject' };
+      const goal = currentGoal();
+      if (!goalWrapUp.admit(payload, goal)) {
+        if (canRejectPreStep(payload, goal)) return { kind: 'reject' };
+        log.warn('Skipping goalWrapUp pre-step reject while goal %s remains active and armed', goal?.id);
+      }
+      const agent = payload.agent ?? handle?.agent;
+      if (!continuation.beforeStep(payload.turn, { goals: ctx.goals, agent })) {
+        const afterRest = currentGoal();
+        if (canRejectPreStep(payload, afterRest)) return { kind: 'reject' };
+        log.warn('Skipping continuation pre-step reject while goal %s remains active and armed', afterRest?.id);
+      }
       // A guard-closed goal gets one wrap-up step, then the turn ends so the close settles now, not rounds later.
       if (progressStats.closedBy && pendingGoalClose && wrapUpSteps-- <= 0) {
         settleGoalClose();
-        return { kind: 'reject' };
+        const afterClose = currentGoal();
+        if (canRejectPreStep(payload, afterClose)) return { kind: 'reject' };
+        log.warn('Skipping pendingGoalClose pre-step reject while goal %s remains active and armed', afterClose?.id);
       }
       await waitReady(payload.signal);
       if(factContext)await factContext.prepare(payload);
@@ -539,6 +550,10 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
   handle = existsSync(sessionFile)
     ? await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
     : await ctx.agents.create({ sessionId, meta: { cwd: dataDir }, agentOptions, setup });
+  const archivedSessions = ctx.get?.('workspaceRegistry')?.archivedSessionIds;
+  if (Array.isArray(archivedSessions) && archivedSessions.includes(sessionId)) {
+    log.warn('Resumed DSH session %s is archived; DSH ArchivedSessionGate will reject every step (prompt-rejected / turn blocked) until unarchived or reset.', sessionId);
+  }
   writeFileSync(sessionFile, sessionId);
   let activation = Promise.resolve();
   const activate = () => {

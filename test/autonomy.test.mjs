@@ -155,3 +155,20 @@ test('official DSH replays rolling same-goal rounds and restores the original cu
   }}).await();
   try{assert.ok(owner);}finally{await owner.dispose();await gp.dispose();await services.dispose();}
 });
+
+test('beforeStep never rejects an active armed goal if rest cannot disarm it', () => {
+  const f = fixture({ autonomy: { stepWindow: 2 } });
+  for (let step = 0; step < 2; step++) {
+    assert.equal(f.controller.beforeStep(1, f.ports), true);
+    f.controller.admitted(1);
+  }
+  // If rest() cannot disarm (e.g. a concurrent agent failure or foreign state), beforeStep must not reject.
+  const origRest = f.controller.rest.bind(f.controller);
+  f.controller.rest = () => false;
+  assert.equal(f.controller.beforeStep(1, f.ports), true);
+  assert.equal(f.goal.activation, 'armed');
+
+  f.controller.rest = origRest;
+  assert.equal(f.controller.beforeStep(1, f.ports), false);
+  assert.equal(f.goal.activation, 'disarmed');
+});
