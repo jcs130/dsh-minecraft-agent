@@ -2,7 +2,7 @@
 
 ## 从 GitHub 安装 rc.35 一体版
 
-rc.35 随附 Core `preview.223`、网页控制台与 3D 查看器，可用于直连与托管任务。Desktop 用户可把下方的 GitHub 安装地址粘贴到「插件 → 添加插件」。 [安装包 SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.35/jcs130-dsh-minecraft-agent-0.3.0-rc.35.tgz.sha256) · [托管任务使用说明](docs/managed-minecraft.md)
+rc.35 随附 Core `preview.224`、网页控制台与 3D 查看器，可用于直连与托管任务。Desktop 用户可把下方的 GitHub 安装地址粘贴到「插件 → 添加插件」。 [安装包 SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.35/jcs130-dsh-minecraft-agent-0.3.0-rc.35.tgz.sha256) · [托管任务使用说明](docs/managed-minecraft.md)
 
 ```sh
 dsh plugin --profile web add "https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.35/jcs130-dsh-minecraft-agent-0.3.0-rc.35.tgz"

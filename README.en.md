@@ -1,6 +1,6 @@
 # DSH Minecraft Agent
 
-**rc.35 managed tasks.** The all-in-one plugin includes Minecraft core `preview.223`, with the web console and 3D viewer in both direct and managed modes. [Download and quick setup](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.35) · [Package SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.35/jcs130-dsh-minecraft-agent-0.3.0-rc.35.tgz.sha256)
+**rc.35 managed tasks.** The all-in-one plugin includes Minecraft core `preview.224`, with the web console and 3D viewer in both direct and managed modes. [Download and quick setup](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.35) · [Package SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.35/jcs130-dsh-minecraft-agent-0.3.0-rc.35.tgz.sha256)
 
 **2026-10-28 development update:** the Connection tab enables continuous autonomy by default. The same goal continues beyond cumulative 30-call/40-round limits, preserving its session, progress and receipts; safe step boundaries, owned short rests and explicit user pauses remain supported. See the [continuation guide](docs/continuous-autonomy.md). The core rc.115 candidate includes current upstream work and shared first-person, vanilla skin and armor preview fixes. The formal dependency remains installable rc.99 until the replacement public package is verified.
 

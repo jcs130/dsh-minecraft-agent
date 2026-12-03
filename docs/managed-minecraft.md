@@ -16,13 +16,13 @@ dsh plugin --profile web add "https://github.com/jcs130/dsh-minecraft-agent/rele
 
 普通源码安装保留原有直调入口，连接页会显示该安装是否包含托管核心。当前一体包内置固定的核心构建，适用于通用 Java 连接。使用专属服务器包的高级配置应选择对应的托管端点。
 
-维护者可用 Node.js 24 构建同类归档。准备 SHA-256 为 `910fe2478c88f5dcd9417f3fa40d4f7ab5522bf0c355747127dad11dc8595f07` 的 `agent-mc-world-0.5.7-rc.160-preview.223.tgz`。托管与直连使用同一份核心成品。 [Core preview.223 发布页](https://github.com/jcs130/minecraft-ai-friend/releases/tag/agent-mc-world-v0.5.7-rc.160-preview.223)
+维护者可用 Node.js 24 构建同类归档。准备 SHA-256 为 `f8079f17d0bb675b95bee2f08c404339f86a050fa4a90b2a97dd1cc44bae5f5c` 的 `agent-mc-world-0.5.7-rc.160-preview.224.tgz`。托管与直连使用同一份核心成品。 [Core preview.224 发布页](https://github.com/jcs130/minecraft-ai-friend/releases/tag/agent-mc-world-v0.5.7-rc.160-preview.224)
 
 > **必须包含网页控制台与 3D 查看器资产**：传入的 `agent-mc-world-*.tgz` 必须先通过 `node scripts/prepare-viewer.mjs <mc-visual-console-java-1.21.1-fa702804-compatible.tgz>` 与 `npm run build:release`（禁止使用 `build:engine` / `--without-viewer`）。`pack:managed` 会校验 `dist/build.json` 中的 `viewer.included`、非空的控制台和查看器文件，以及查看器与材质的 Minecraft 版本。
 
 ```powershell
 npm ci
-npm run pack:managed -- D:/build/agent-mc-world-0.5.7-rc.160-preview.223.tgz D:/build/output D:/build/agent-mc-world-0.5.7-rc.160-preview.223.tgz
+npm run pack:managed -- D:/build/agent-mc-world-0.5.7-rc.160-preview.224.tgz D:/build/output D:/build/agent-mc-world-0.5.7-rc.160-preview.224.tgz
 ```
 
 一体包也随附锁定的可选千灯纪包和核心使用的 Zod。随附的千灯纪包与直连模式共用同一份核心。使用千灯纪协议仍需在设置中选择对应服务器包。安装到独立的 DSH profile 后，从插件源码目录运行 `node scripts/verify-installed-core.mjs <DSH profile 绝对路径> --require-managed-core --require-server-pack`，核对核心、服务器包和两份可视化资源。
