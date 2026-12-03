@@ -4,6 +4,19 @@ import {createRequire} from 'node:module';
 import {existsSync,lstatSync,readFileSync,realpathSync} from 'node:fs';
 import {dirname,isAbsolute,join} from 'node:path';
 import {assertCoreIncludesViewer,MANAGED_CORE_SOURCE_SHA256,MANAGED_CORE_VERSION} from '../src/managed-core.mjs';
+
+function verifyZod(coreMetadataPath, metadata) {
+  const version = metadata.dependencies?.zod;
+  if (!version) return;
+  const requireCore = createRequire(coreMetadataPath);
+  const anchor = requireCore.resolve('zod/package.json');
+  const pkg = JSON.parse(readFileSync(anchor, 'utf8'));
+  assert.equal(pkg.version, version, 'Installed Zod differs from its core pin');
+  const esm = pkg.exports?.['.']?.import;
+  const entry = typeof esm === 'string' && join(dirname(anchor), esm);
+  assert.ok(entry && existsSync(entry) && lstatSync(entry).isFile(), 'Installed Zod ESM entry is missing');
+}
+
 const [profile,...flags]=process.argv.slice(2);
 assert.ok(profile&&isAbsolute(profile),'Usage: node scripts/verify-installed-core.mjs <absolute DSH profile> [--require-server-pack] [--require-managed-core]');
 assert.ok(flags.every(flag=>flag==='--require-server-pack'||flag==='--require-managed-core'),'Unknown verification option');
@@ -34,6 +47,10 @@ if(requireManaged||existsSync(manifestPath)||existsSync(managedCoreDir)){
  const managedMetadata=JSON.parse(readFileSync(join(managedCoreDir,'package.json'),'utf8'));
  assert.equal(managedMetadata.name,'agent-mc-world','Invalid managed core package identity');
  assert.equal(managedMetadata.version,manifest.version,'Managed core version differs from its manifest');
+ if(requireManaged){
+  verifyZod(coreAnchor,core);
+  verifyZod(join(managedCoreDir,'package.json'),managedMetadata);
+ }
  await assertCoreIncludesViewer(managedCoreDir,'assets/managed-core/package');
  managedCoreVersion=managedMetadata.version;
 }

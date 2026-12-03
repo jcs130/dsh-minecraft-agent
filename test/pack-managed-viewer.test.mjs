@@ -88,7 +88,9 @@ test('verify-installed-core preserves ordinary installs and rejects half-present
       schema: 1, version: MANAGED_CORE_VERSION, sourceSHA256: MANAGED_CORE_SOURCE_SHA256,
       layout: 'prepared', viewerIncluded: true,
     };
-    const metadata = JSON.stringify({ name: 'agent-mc-world', version: MANAGED_CORE_VERSION });
+    const metadata = JSON.stringify({
+      name: 'agent-mc-world', version: MANAGED_CORE_VERSION, dependencies: { zod: '4.6.6' },
+    });
     await put(plugin, 'package.json', JSON.stringify({ dependencies: { 'agent-mc-world': MANAGED_CORE_VERSION } }));
     await put(defaultCore, 'package.json', metadata);
     await putViewer(defaultCore);
@@ -107,6 +109,14 @@ test('verify-installed-core preserves ordinary installs and rejects half-present
     await assert.rejects(verify(), /CORE_VIEWER_MISSING.*assets\/managed-core\/package/);
 
     await putViewer(bundledCore);
+    const saveZod = version => put(plugin, 'node_modules/zod/package.json', JSON.stringify({
+      version, exports: { '.': { import: './index.js' }, './package.json': './package.json' },
+    }));
+    await saveZod('4.6.7');
+    await assert.rejects(verify('--require-managed-core'), /Installed Zod differs from its core pin/);
+    await saveZod('4.6.6');
+    await assert.rejects(verify('--require-managed-core'), /Installed Zod ESM entry is missing/);
+    await put(plugin, 'node_modules/zod/index.js', 'export {};');
     const verified = JSON.parse((await verify('--require-managed-core')).stdout);
     assert.equal(verified.managedCoreVersion, MANAGED_CORE_VERSION);
     assert.equal(verified.viewerIncluded, true);

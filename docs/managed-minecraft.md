@@ -25,7 +25,7 @@ npm ci
 npm run pack:managed -- D:/build/agent-mc-world-0.5.7-rc.160-preview.223.tgz D:/build/output D:/build/agent-mc-world-0.5.7-rc.160-preview.223.tgz
 ```
 
-在独立的 DSH profile 安装成品后，从插件源码目录运行 `node scripts/verify-installed-core.mjs <DSH profile 绝对路径> --require-managed-core`，核对一体包的核心清单、版本和两份可视化资源。
+一体包也随附锁定的可选千灯纪包和核心使用的 Zod。随附的千灯纪包与直连模式共用同一份核心。使用千灯纪协议仍需在设置中选择对应服务器包。安装到独立的 DSH profile 后，从插件源码目录运行 `node scripts/verify-installed-core.mjs <DSH profile 绝对路径> --require-managed-core --require-server-pack`，核对核心、服务器包和两份可视化资源。
 
 ## 高级接入独立 MCP 端点
 

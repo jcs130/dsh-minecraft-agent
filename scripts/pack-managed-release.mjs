@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -31,10 +33,28 @@ function mergeCoreDependencies(metadata, dependencies) {
 
 const npm = (directory, ...args) => execFileSync(process.execPath, [npmCli, ...args],
   { cwd: directory, encoding: 'utf8', maxBuffer: 12 * 1024 * 1024 });
-const pack = (directory, destination) => {
-  const [result] = JSON.parse(npm(directory, 'pack', '--ignore-scripts', '--json', '--pack-destination', destination));
+const pack = (directory, destination, source = '.') => {
+  const [result] = JSON.parse(npm(directory, 'pack', source, '--ignore-scripts', '--json', '--pack-destination', destination));
   return join(destination, result.filename);
 };
+
+async function bundleLockedDependency(metadata, plugin, staging, name, version, candidates) {
+  const entry = candidates.find(candidate => candidate?.version === version);
+  if (!entry?.resolved || !entry.integrity?.startsWith('sha512-')) {
+    throw Error(`Cannot bundle ${name}: the exact version, archive and integrity must be locked.`);
+  }
+  const archive = pack(repository, staging, entry.resolved);
+  const hash = createHash('sha512');
+  for await (const chunk of createReadStream(archive)) hash.update(chunk);
+  if (`sha512-${hash.digest('base64')}` !== entry.integrity) throw Error(`${name} archive failed lockfile integrity.`);
+
+  const target = join(plugin, 'node_modules', name);
+  await mkdir(target, { recursive: true });
+  await extract({ file: archive, cwd: target, strip: 1, strict: true });
+  const pkg = JSON.parse(await readFile(join(target, 'package.json'), 'utf8'));
+  if (pkg.name !== name || pkg.version !== version) throw Error(`Archive has the wrong ${name} package identity.`);
+  metadata.bundledDependencies = Array.from(new Set([...metadata.bundledDependencies, name]));
+}
 
 const staging = await mkdtemp(join(tmpdir(), 'dsh-managed-release-'));
 try {
@@ -56,6 +76,7 @@ try {
   const metadata = JSON.parse(await readFile(pluginManifest, 'utf8'));
   mergeCoreDependencies(metadata, core.dependencies);
   let defaultCoreVersion = metadata.dependencies['agent-mc-world'];
+  let serverPackVersion = null;
   if (defaultCoreArchive) {
     const bundledCore = join(plugin, 'node_modules/agent-mc-world');
     await mkdir(bundledCore, { recursive: true });
@@ -67,6 +88,19 @@ try {
     metadata.dependencies['agent-mc-world'] = defaultCore.version;
     metadata.bundledDependencies = Array.from(new Set([...(metadata.bundledDependencies ?? []), 'agent-mc-world']));
     defaultCoreVersion = defaultCore.version;
+    const lock = JSON.parse(await readFile(join(repository, 'package-lock.json'), 'utf8')).packages;
+    // The optional pack must resolve the bundled core beside it. A host may
+    // also already have a different Zod, which then cannot satisfy this core.
+    serverPackVersion = metadata.optionalDependencies?.['agent-mc-qiandengji'] ?? null;
+    if (serverPackVersion) {
+      await bundleLockedDependency(metadata, plugin, staging, 'agent-mc-qiandengji', serverPackVersion,
+        [lock?.['node_modules/agent-mc-qiandengji']]);
+    }
+    const zodVersion = metadata.dependencies.zod;
+    if (zodVersion) {
+      await bundleLockedDependency(metadata, plugin, staging, 'zod', zodVersion,
+        [lock?.['node_modules/agent-mc-world/node_modules/zod'], lock?.['node_modules/zod']]);
+    }
   }
   await writeFile(pluginManifest, JSON.stringify(metadata, null, 2) + '\n');
   await writeFile(join(assets, 'manifest.json'), JSON.stringify({
@@ -77,7 +111,8 @@ try {
     viewerIncluded: managedViewer.viewerIncluded,
   }, null, 2) + '\n');
   const result = pack(plugin, output);
-  console.log(JSON.stringify({ coreVersion: MANAGED_CORE_VERSION, defaultCoreVersion, viewerIncluded: managedViewer.viewerIncluded, package: result, sha256: await hashManagedCoreArchive(result) }));
+  console.log(JSON.stringify({ coreVersion: MANAGED_CORE_VERSION, defaultCoreVersion, serverPackVersion,
+    viewerIncluded: managedViewer.viewerIncluded, package: result, sha256: await hashManagedCoreArchive(result) }));
 } finally {
   await rm(staging, { recursive: true, force: true });
 }
