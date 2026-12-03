@@ -1,6 +1,6 @@
 # DSH Minecraft Agent
 
-**rc.34 托管预发行版**随附匹配的 Minecraft 核心（`preview.222`），新增启动不默认自动连服、停止/重配无需重启 DSH、DSH 默认/独立选择系统 2 模型、可选专用系统 1（Jev 等，默认关闭使用向量检索）与 GitHub Release 自动检查更新。[下载和快速安装](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.34)
+**rc.35 托管预发行版**随附 Minecraft 核心 `preview.223`，直连和托管均包含网页控制台与 3D 查看器。[下载和快速安装](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.35) · [安装包 SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.35/jcs130-dsh-minecraft-agent-0.3.0-rc.35.tgz.sha256)
 
 **角色卡（rc.31 起）**：人设、皮肤和长期记忆存成独立角色卡，与服务器账号分开保存；升级插件、重置会话或换服务器时选同一张卡即可延续同一个角色。支持导入导出及 SillyTavern V1/V2/V3 角色卡。[角色卡说明](docs/character-cards.md)
 

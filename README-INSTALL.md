@@ -1,10 +1,16 @@
 # 安装 DSH Minecraft Agent
 
-需要在同一个 DSH 会话后台派发 Minecraft 任务时，请用 rc.34 一体安装包。[下载和快速安装](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.34) · [托管任务使用说明](docs/managed-minecraft.md)
+## 从 GitHub 安装 rc.35 一体版
 
-## 从 npm 安装直连版
+rc.35 随附 Core `preview.223`、网页控制台与 3D 查看器，可用于直连与托管任务。Desktop 用户可把下方的 GitHub 安装地址粘贴到「插件 → 添加插件」。 [安装包 SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.35/jcs130-dsh-minecraft-agent-0.3.0-rc.35.tgz.sha256) · [托管任务使用说明](docs/managed-minecraft.md)
 
-npm `latest` 为 **0.3.0-rc.26**，精确依赖核心 **0.5.7-rc.153**，可选千灯纪包为 **0.5.0-rc.49**。缺少精确预制材质时自动使用兼容画面。
+```sh
+dsh plugin --profile web add "https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.35/jcs130-dsh-minecraft-agent-0.3.0-rc.35.tgz"
+```
+
+## 从 npm 安装旧版直连插件
+
+已发布的 npm 直连版 **0.3.0-rc.26** 精确依赖核心 **0.5.7-rc.153**，可选千灯纪包为 **0.5.0-rc.49**。缺少精确预制材质时自动使用兼容画面。
 
 **Desktop 用户**在应用内「插件 → 添加插件」输入 `@jcs130/dsh-minecraft-agent@0.3.0-rc.26`，registry 选择 `https://registry.npmjs.org`。桌面 profile 由应用管理。 [市场入口](docs/marketplaces.md)
 

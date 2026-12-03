@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { prepareDshNativeStreams } from './dsh-native-streams.mjs';
 
-export const MANAGED_CORE_VERSION = '0.5.7-rc.160-preview.222';
-export const MANAGED_CORE_SOURCE_SHA256 = '8f3a761cb0f05495ec5b2e95c08b40c0d2a554c79a19bf2f19b9e2abe4c8ed30';
+export const MANAGED_CORE_VERSION = '0.5.7-rc.160-preview.223';
+export const MANAGED_CORE_SOURCE_SHA256 = '910fe2478c88f5dcd9417f3fa40d4f7ab5522bf0c355747127dad11dc8595f07';
 export const REQUIRED_CLIENT_CONSOLE_FILES = ['index.html', 'console.css', 'console.js', 'metrics.html', 'metrics.css', 'metrics.js'];
 const REQUIRED_VIEWER_FILES = [
   'viewer-client.json', 'dist/modern-viewer.js', 'public/asset-source.json',
