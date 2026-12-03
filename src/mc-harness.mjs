@@ -28,11 +28,14 @@ import {conversationDirectory} from './profile-settings.mjs';
 import { boundCharacterCard, MEMORY_KINDS } from './character-cards.mjs';
 import { loadManagedMinecraftCore, managedMinecraftCoreAvailable } from './managed-core.mjs';
 import { createManagedGoalDelivery, createManagedGoalOptions, isManagedTaskEvent } from './harness-managed-goals.mjs';
+import { listDshModels, createSystem1Port, createSystem1CombatLoop } from './harness-system1.mjs';
+import { createPluginUpdater } from './plugin-updater.mjs';
 import { configuredWake, compactionForBudget, overflowFinish, selectTools, slimDescription, compactEvents, capBlocks, ChatGuard, NoopRounds, redactUrl, DEFAULT_CONTEXT_TOKENS, classifyWakeFallback, slimToolSchema, WAKE_DEFAULT, WAKE_ACTIVE_GOAL, MovementProgressFallback, GoalProgressGuard, survivalHint, DEFAULT_MAX_GOAL_CALLS, withNotice, compactFactsFallback, observationDigestFallback } from './harness-budget.mjs';
 
 prepareDshNativeStreams();
 const defaultCoreClient = await import('agent-mc-world/client');
 const defaultCoreMcp = await import('agent-mc-world/mcp');
+const defaultCoreDecisions = await import('agent-mc-world/decisions').catch(() => null);
 
 const require = createRequire(import.meta.url);
 const { version: defaultCoreVersion } = require('agent-mc-world/package.json');
@@ -52,12 +55,25 @@ export async function apply(ctx, options = {}) {
   if(!profile?.dir)return;
   const { MinecraftAgentClient, MINECRAFT_CLIENT_DEFAULTS } = defaultCoreClient;
   const setupDir = join(resolve(profile.dir), 'minecraft-agent');
-  const setup=await createQuickSetup({directory:setupDir,
+  const nativeLog = ctx.logger('mc-harness');
+  let setup;
+  const updater = createPluginUpdater({
+    directory: setupDir,
+    currentVersion: adapterVersion,
+    pluginManager: ctx.get?.('pluginManager'),
+    stopRunning: () => setup?.stop?.(),
+    log: nativeLog,
+  });
+  setup=await createQuickSetup({directory:setupDir,
     parseAddress:defaultCoreClient.parseMinecraftServerAddress,
     managedGoalsAvailable: managedMinecraftCoreAvailable,
     selection:()=>ctx.get('agentDefaultModel')?.currentSelection(),
     modelInfo:(provider,model,signal)=>ctx.llm.resolveModelInfo(provider,model,signal),
     listPresets:()=>ctx.get('agentPresets')?.list()??[],
+    listModels:()=>listDshModels(ctx),
+    updater,
+    log: nativeLog,
+    adapterVersion,
     knowledge:(config,args)=>defaultCoreClient.queryMinecraftKnowledge({...args,source:'minedojo'},config.minecraft.version,config.minecraft.knowledge),
     notebook:(config,args)=>new MinecraftAgentClient({cfg:merge(MINECRAFT_CLIENT_DEFAULTS,config.minecraft),
       dataDir:join(config.dataDir,'body'),agentName:config.name,log:defaultCoreClient.nullLogger()}).notebook(args),
@@ -117,13 +133,26 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
     }
   }, ...Object.fromEntries(['trace','debug','info','warn','error'].map(level =>
     [level, (...args) => nativeLog[level === 'trace' ? 'debug' : level](...args)])) };
-  let cfg, runtime, onboarding = '';
+  let cfg, runtime, combatLoop, onboarding = '';
+  const lifetime = new AbortController();
+  const lean = config.tools?.profile !== 'full';
+  const conversationDir=conversationDirectory(dataDir,config.sessionKey);mkdirSync(conversationDir,{recursive:true});
+  const sessionFile = join(conversationDir, 'session-id.txt');
+  const sessionId = existsSync(sessionFile) ? readFileSync(sessionFile, 'utf8').trim() : randomUUID();
+  const coreDecisions = defaultCoreDecisions;
+  const decisions = createSystem1Port({
+    config,
+    signal: lifetime.signal,
+    metrics: () => runtime?.metrics,
+    coreDecisions,
+  });
   // Enabling the host explicitly enables its body unless the caller supplied
   // enabled:false for an offline SDK/engine fixture. Neutral SDK defaults stay inert.
   const minecraft={enabled:true,...config.minecraft};
   const runtimeOptions = { dataDir: join(dataDir, 'body'), timezone: config.timezone ?? 'Asia/Shanghai',
     agentName: config.name, log, modelFacts: { model: () => config.model,
-      contextWindow: () => config.contextTokens, accepts: () => false } };
+      contextWindow: () => config.contextTokens, accepts: () => false },
+    ...(decisions ? { decisions } : {}) };
   if (config.serverPack === 'qiandengji') {
     const { MymcAgentRuntime, MYMC_DEFAULTS, readServerGuide } = await import('agent-mc-qiandengji');
     cfg = merge(MYMC_DEFAULTS, minecraft);
@@ -134,11 +163,6 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
     runtime = new MinecraftAgentClient({ ...runtimeOptions, cfg });
   } else throw Error('Unknown explicit Minecraft server pack');
   onRuntime?.(runtime);
-  const lifetime = new AbortController();
-  const lean = config.tools?.profile !== 'full';
-  const conversationDir=conversationDirectory(dataDir,config.sessionKey);mkdirSync(conversationDir,{recursive:true});
-  const sessionFile = join(conversationDir, 'session-id.txt');
-  const sessionId = existsSync(sessionFile) ? readFileSync(sessionFile, 'utf8').trim() : randomUUID();
   const taskAgent = config.managedGoals ? createManagedGoalOptions({
     llm: ctx.llm, route: agentOptions, sessionId, signal: lifetime.signal,
     tools: selectTools(runtime.tools(), config.tools).map(tool => tool.name),
@@ -281,6 +305,7 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
     await shutdown('dispose');
     lifetime.abort(); clearTimeout(timer);
     await disposeHostResources([
+      () => combatLoop?.stop?.(),
       async()=>{if(handle){try{ctx.goals.disarm(handle.agent);}finally{handle.agent.cancel({kind:'disposed'});}}},
       async()=>{if(handle)await handle.agent.whenIdle();},
       async()=>{if(handle)await ctx.sessions.flush(handle.agent.session);},
@@ -289,16 +314,20 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
       ()=>status({state:'stopped',stopped:true}),
     ]);
   }, 'minecraft host lifetime');
+  const syncCombatLoop = () => {
+    if (!combatLoop && decisions) {
+      combatLoop = createSystem1CombatLoop({ config, runtime, decisions, log, coreDecisions });
+    }
+    combatLoop?.start?.();
+  };
   const connect = async () => {
     try { await verifyQiandengjiConnection(portalAccess, cfg); }
     catch (error) { setPaused(true); throw error; }
-    if (!paused) await runtime.connect();
+    if (!paused) {
+      await runtime.connect();
+      syncCombatLoop();
+    }
   };
-  // An API failure blocks connection without discarding the session or preventing local status queries.
-  if (!paused) {
-    if (!portalAccess) await runtime.connect();
-    else try { await connect(); } catch { setPaused(true); log.warn('千灯纪接入尚未确认；已保留会话并暂停连接，请查询原身份状态。'); }
-  }
   const waitReady = async signal => {
     while (!(await runtime.operatorState()).connection?.connection?.ready) {
       if (paused || lifetime.signal.aborted) throw Error('Minecraft is paused');
@@ -314,7 +343,7 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
     experiments: () => experimentMonitor?.snapshot()??{schema:'agent-mc.experiments/v1',sampledAt:Date.now(),enabled:false,scope:'isolated-practice-only',jobs:[]},
     operatorAction: async action => {
       if (action === 'disconnect') {
-        setPaused(true); continuation.suspend(); inbox.clear();
+        setPaused(true); continuation.suspend(); inbox.clear(); combatLoop?.stop?.();
         if (handle) { await managedGoals?.suspend(handle.agent); ctx.goals.disarm(handle.agent); handle.agent.cancel({ kind: 'user', reason: 'Operator disconnected Minecraft' });
           await handle.agent.whenIdle(); await ctx.sessions.flush(handle.agent.session); }
         await bridge.boundary; bridge.turnId = null;
@@ -567,9 +596,27 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
   // Keep the source persona independent; the assembled prompt also contains the neutral tool protocol.
   // Render static instructions once; never insert timestamps, counters or current state here.
   writeFileSync(stablePersonaFile, persona + '\n\n' + prefix);
-  handle = existsSync(sessionFile)
-    ? await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
-    : await ctx.agents.create({ sessionId, meta: { cwd: dataDir }, agentOptions, setup });
+  for (let waited = 0; waited < 15 && ctx.agents.get?.(sessionId); waited++) {
+    await abortableDelay(100, lifetime.signal);
+  }
+  if (ctx.agents.get?.(sessionId)) throw Error('SESSION_IN_USE');
+  const openAgentSession = async () => existsSync(sessionFile)
+    ? ctx.agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
+    : ctx.agents.create({ sessionId, meta: { cwd: dataDir }, agentOptions, setup });
+  try {
+    handle = await openAgentSession();
+  } catch (error) {
+    if (!/EBUSY|SHARING_VIOLATION|already registered|SessionAlreadyOwned/i.test(`${error?.code ?? ''} ${error?.message ?? ''}`)) throw error;
+    await abortableDelay(350, lifetime.signal);
+    if (ctx.agents.get?.(sessionId)) throw Error('SESSION_IN_USE');
+    try { handle = await openAgentSession(); }
+    catch (retryErr) {
+      if (/EBUSY|SHARING_VIOLATION|already registered|SessionAlreadyOwned/i.test(`${retryErr?.code ?? ''} ${retryErr?.message ?? ''}`)) {
+        throw Error('SESSION_IN_USE', { cause: retryErr });
+      }
+      throw retryErr;
+    }
+  }
   const archivedSessions = ctx.get?.('workspaceRegistry')?.archivedSessionIds;
   const archivedSession = Array.isArray(archivedSessions) && archivedSessions.includes(sessionId);
   if (archivedSession) {
@@ -611,7 +658,21 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
     remember: id => writeFileSync(delivered, id),
   });
   };
-  if (paused) ctx.goals.disarm(handle.agent);
+  // Connect the game body after session & host console are established so transient server rejects keep the UI usable.
+  let connected = false;
+  if (!paused) {
+    if (!portalAccess) {
+      try { await runtime.connect(); syncCombatLoop(); connected = true; }
+      catch (error) {
+        lifecycle.failed('connect', error);
+        log.warn('Minecraft connection deferred or failed at startup: %s', error?.message ?? String(error));
+        status({ state: 'connect-error', error: error?.message ?? 'connect-failed' });
+      }
+    } else {
+      try { await connect(); connected = !paused; } catch { setPaused(true); log.warn('千灯纪接入尚未确认；已保留会话并暂停连接，请查询原身份状态。'); }
+    }
+  }
+  if (paused || !connected) ctx.goals.disarm(handle.agent);
   else {
     await activate();
     managedGoals?.resume(handle.agent);

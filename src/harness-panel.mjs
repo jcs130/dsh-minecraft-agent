@@ -27,6 +27,16 @@ export function panelDescriptor(ownedSession, requestedSession, url) {
 /** A standalone console also works headless; DSH embedding binds only after its Web carrier is ready. */
 export async function openHostConsole(ctx, createConsole, sessionId, access) {
   let server = createConsole && await createConsole([]), binding = Promise.resolve(), closed = false;
+  const routeDisposers = [];
+  const registerRoute = (scoped, route) => {
+    if (closed) return;
+    try {
+      const dispose = scoped.connection.fetch.register(route);
+      if (typeof dispose === 'function') routeDisposers.push(dispose);
+    } catch (error) {
+      ctx.logger?.('mc-harness')?.warn?.('Failed to register Minecraft panel route %s: %s', route.path, error?.message ?? String(error));
+    }
+  };
   ctx.inject(['connection', 'webServer'], async scoped => {
     const origin = `http://127.0.0.1:${scoped.webServer.port}`;
     binding = binding.then(async () => {
@@ -40,7 +50,7 @@ export async function openHostConsole(ctx, createConsole, sessionId, access) {
     await binding;
     // Exact Fetch routes inherit Connection's authentication/Origin fence and do
     // not capture the provider's shadow context through the custom RPC getter.
-    if (!closed) scoped.connection.fetch.register({path:'/api/mc-harness/panel-info',methods:['POST'],requestBody:'buffered',fetch:async request=>{
+    registerRoute(scoped, {path:'/api/mc-harness/panel-info',methods:['POST'],requestBody:'buffered',fetch:async request=>{
       if (closed) return new Response('Disposed',{status:410});
       let body;try{body=await request.json();}catch{return new Response('Invalid request',{status:400});}
       const parsed=clientRequestSchema.safeParse(body);
@@ -50,7 +60,7 @@ export async function openHostConsole(ctx, createConsole, sessionId, access) {
       return Response.json({type:'server-response',rpcId:parsed.data.rpcId,
         result:panelDescriptor(sessionId,sessionId,server?.url)},{headers:{'cache-control':'no-store'}});
     }});
-    if (!closed) scoped.connection.fetch.register({path:'/api/mc-harness/panel',methods:['POST'],requestBody:'buffered',fetch:async request=>{
+    registerRoute(scoped, {path:'/api/mc-harness/panel',methods:['POST'],requestBody:'buffered',fetch:async request=>{
       if (closed) return new Response('Disposed',{status:410});
       let body;try{body=await request.json();}catch{return new Response('Invalid request',{status:400});}
       const parsed=clientRequestSchema.safeParse(body);
@@ -58,7 +68,7 @@ export async function openHostConsole(ctx, createConsole, sessionId, access) {
       return Response.json({type:'server-response',rpcId:parsed.data.rpcId,
         result:panelDescriptor(sessionId,parsed.data.payload?.sessionId,server?.url)},{headers:{'cache-control':'no-store'}});
     }});
-    if (!closed && access) scoped.connection.fetch.register({path:'/api/mc-harness/access',methods:['POST'],requestBody:'buffered',fetch:async request=>{
+    if (access) registerRoute(scoped, {path:'/api/mc-harness/access',methods:['POST'],requestBody:'buffered',fetch:async request=>{
       if (closed) return new Response('Disposed',{status:410});
       let body; try { body = await request.json(); } catch { return new Response('Invalid request',{status:400}); }
       const parsed = clientRequestSchema.safeParse(body);
@@ -75,6 +85,9 @@ export async function openHostConsole(ctx, createConsole, sessionId, access) {
   return { get url() { return server?.url; }, async close() {
     if (closed) return;
     closed = true;
+    for (const dispose of routeDisposers.splice(0)) {
+      try { await dispose(); } catch {}
+    }
     try { await binding; } finally { const previous = server; server = undefined; await previous?.close(); }
   } };
 }

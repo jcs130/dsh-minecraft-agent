@@ -1,7 +1,7 @@
-import {useState} from 'react';
+import {useState,useEffect} from 'react';
 import {NotebookView} from './notebook-view';
 import {CharacterCardPanel,CARD_CSS} from './character-card-view';
-const defaults={address:'',username:'',auth:'offline',version:'auto',name:'',goal:'',personaPreset:'custom',personality:'',backstory:'',initialMemory:'',continuousAutonomy:true,managedGoals:false,mineralVision:false,viewerEnabled:true,listenPublicChat:true,toolProfile:'lean',skinModel:'classic',useLocalSkin:false,notebookMode:'local-vector',minedojoIndexFile:'',minedojoRetrieval:'hybrid',embeddingEndpoint:'',embeddingModel:'',embeddingKeyEnv:'',dshPreset:'',newSession:false,characterId:''};
+const defaults={address:'',username:'',auth:'offline',version:'auto',name:'',goal:'',personaPreset:'custom',personality:'',backstory:'',initialMemory:'',continuousAutonomy:true,autoConnectOnStartup:false,managedGoals:false,mineralVision:false,viewerEnabled:true,listenPublicChat:true,toolProfile:'lean',skinModel:'classic',useLocalSkin:false,notebookMode:'local-vector',minedojoIndexFile:'',minedojoRetrieval:'hybrid',embeddingEndpoint:'',embeddingModel:'',embeddingKeyEnv:'',dshPreset:'',newSession:false,characterId:'',mainModelProvider:'',mainModelId:'',system1Mode:'off',system1Protocol:'native',system1Endpoint:'',system1Model:'',system1ApiKeyEnv:'',system1TimeoutMs:1200,system1CombatMode:'off',autoCheckUpdates:true,autoInstallUpdates:false,updateChannel:'prerelease'};
 const tabs=[['connection','连接'],['perception','感知与工具'],['persona','角色与皮肤'],['notebook','服务器笔记'],['plugins','DSH 插件']];
 const identityFields = ['address', 'auth', 'username'];
 function identityAddress(address: string) {
@@ -13,7 +13,14 @@ export function QuickSetupView({state,onAction,onBack}: {state:any;onAction:(act
   const [tab,setTab]=useState('connection'),[password,setPassword]=useState(''),[skin,setSkin]=useState<string>();
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [referenceInfo,setReferenceInfo]=useState<any>();
+  const [updateInfo,setUpdateInfo]=useState<any>(state.update??null);
   const opening=state.phase==='opening'||state.phase==='enabled';
+  useEffect(()=>{
+    if(state.fields&&editedFields.size===0)setFields({...defaults,...state.fields});
+  },[state.fields]);
+  useEffect(()=>{
+    if(state.update)setUpdateInfo(state.update);
+  },[state.update]);
   const updateFields = (patch: Record<string, unknown>) => {
     setFields((value: any) => ({ ...value, ...patch }));
     setEditedFields(value => new Set([...value, ...Object.keys(patch)]));
@@ -45,23 +52,63 @@ export function QuickSetupView({state,onAction,onBack}: {state:any;onAction:(act
   const switchingCard=!!state.fields?.hasSession&&!!state.fields?.characterId&&!!fields.characterId&&fields.characterId!==state.fields.characterId;
   const checkReferences=async()=>{if(busy)return;setBusy(true);setError('');setReferenceInfo(undefined);
     try{setReferenceInfo(await onAction('knowledge',{action:'help'}));}catch{setError('索引检查未通过。请先保存配置，核对索引文件与版本；不影响原版知识和服务器笔记。');}finally{setBusy(false);}};
+  const runUpdate=async(op:'check'|'install')=>{if(busy)return;setBusy(true);setError('');setNotice('');
+    try{
+      const res=await onAction('update',{op});
+      const u=res?.update??res;
+      if(u){
+        setUpdateInfo(u);
+        if(op==='check'&&!u.error&&!u.updateAvailable)setNotice(`当前已是最新版本（v${u.currentVersion}）。`);
+        if(u.phase==='applied')setNotice(`已更新至 v${u.installedVersion} 并完成热重载。`);
+        if(u.phase==='restart-required')setNotice(`新版本 v${u.installedVersion} 已下载并安装，完全退出并重启 DSH 后生效。`);
+        if(u.phase==='manual-required')setNotice('新版本安装包已下载并校验 SHA-256，当前安装模式需手动执行下方更新命令。');
+      }
+    }catch(e:any){setError(e.message||'更新操作失败，请重试。');}
+    finally{setBusy(false);}};
   const preview=skin?'data:image/png;base64,'+skin:state.skinPreview;
+  const currentUpdate=updateInfo??state.update;
+  const hasMainModel=Boolean(state.model||(fields.mainModelProvider&&fields.mainModelId));
+  const sys2Summary=fields.mainModelProvider&&fields.mainModelId
+    ?`${fields.mainModelProvider} / ${fields.mainModelId}（本角色指定）`
+    :state.model?`${state.model.provider} / ${state.model.model}`:'尚未配置，请先在 DSH 选择模型或在下方高级设置指定';
+  const sys1Summary=fields.system1Mode==='custom'
+    ?`已启用专用决策端点（${fields.system1Model||fields.system1Protocol}）`
+    :'未启用（默认：向量检索 + 系统 2 LLM 决策）';
+  const dshModelList:any[]=Array.isArray(state.dshModels)?state.dshModels:[];
+  const dshRouteValue=fields.mainModelProvider&&fields.mainModelId?`${fields.mainModelProvider}\n${fields.mainModelId}`:'';
+  const hasSavedDshRoute=Boolean(dshRouteValue)&&!dshModelList.some(m=>`${m.provider}\n${m.model}`===dshRouteValue);
+  const fullError=error||state.error;
+  const sessionBusyError=typeof fullError==='string'&&(fullError.includes('原会话正被 DSH 其他窗口占用')||fullError.includes('SESSION_IN_USE'));
   return <div className="mc-first-run"><style>{CSS+CARD_CSS}</style>
     <div className="mc-setup-heading"><div><span className="mc-setup-eyebrow">MINECRAFT × DSH</span><h1>角色、世界与随身笔记</h1></div>{onBack&&<button type="button" onClick={onBack}>返回游戏</button>}</div>
     <p>简单连接，按自己的方式生活。笔记随服务器和角色保存，不依赖透视。</p>
-    <div className="mc-setup-model"><span>沿用 DSH 默认模型</span><strong>{state.model?`${state.model.provider} / ${state.model.model}`:'尚未配置，请先在 DSH 选择模型'}</strong><small>安装、配置与本地笔记不发起游戏推理。</small></div>
+    <div className="mc-setup-model"><span>系统 2 主模型（DSH LLM）</span><strong>{sys2Summary}</strong><small>系统 1（Jev 决策模型）：{sys1Summary} · 安装、配置与本地笔记不发起游戏推理。</small></div>
+    {currentUpdate?.updateAvailable&&<div className="mc-setup-opening" role="status"><strong>发现插件新版本 v{currentUpdate.latest?.version}</strong><span>（当前 v{currentUpdate.currentVersion}）可进入「DSH 插件」查看说明或一键升级。</span><button type="button" disabled={busy} onClick={()=>runUpdate('install')}>立即更新</button></div>}
     <nav className="mc-setup-tabs" aria-label="Minecraft 配置分类">{tabs.map(([id,label])=><button key={id} type="button" aria-pressed={tab===id} onClick={()=>setTab(id)}>{label}</button>)}</nav>
     {opening&&<div className="mc-setup-opening" role="status"><strong>{state.phase==='opening'?'正在载入 Agent…':'角色已启用'}</strong><span> 笔记可直接使用；修改角色和连接设置前先停止。</span><button type="button" disabled={busy} onClick={()=>action('stop')}>停止并修改配置</button></div>}
+    {!opening&&state.phase==='configured'&&state.fields&&<div className="mc-setup-opening" role="status"><strong>已保存配置（启动 DSH 默认不自动连服）</strong><span> 点击即可启动当前配置并连接游戏，或先在下方调整设置。</span><button type="button" className="mc-setup-connect" disabled={busy||!hasMainModel} onClick={()=>action('connect')}>连接游戏</button></div>}
     {tab==='notebook'?state.fields?<NotebookView onAction={onAction} identity={`${state.fields.address} · ${state.fields.username}`} />:<p role="status">先填写服务器与角色并保存，就可以使用离线笔记，不必先连接游戏。</p>:
     <form onSubmit={e=>{e.preventDefault();void action('configure');}}><fieldset disabled={busy||opening}>
       {tab==='connection'&&<>
         <label className="mc-toggle"><input type="checkbox" checked={fields.continuousAutonomy} onChange={field('continuousAutonomy')}/><span><strong>持续自主运行</strong><small>有目标时持续规划与行动；无进展时短暂等待后调整。手动暂停或完成整个目标后停止，关闭后使用有限预算。</small></span></label>
+        <label className="mc-toggle"><input type="checkbox" checked={fields.autoConnectOnStartup} onChange={field('autoConnectOnStartup')}/><span><strong>启动 DSH 时自动连接游戏</strong><small>默认关闭，打开 DSH 时不会直接进服；开启后才会在启动时自动连接。</small></span></label>
         <label>服务器地址<input required value={fields.address} onChange={field('address')} placeholder="mc.example.com:25565" maxLength={300}/></label>
         <div className="mc-setup-row"><label>登录方式<select value={fields.auth} onChange={field('auth')}><option value="offline">离线身份</option><option value="microsoft">微软正版</option></select></label><label>{fields.auth==='microsoft'?'正版账号标识':'游戏角色名'}<input required value={fields.username} onChange={field('username')} maxLength={fields.auth==='microsoft'?254:16} autoComplete="off" placeholder="游戏账号，与角色显示名分开"/></label></div>
         <label className="mc-toggle"><input type="checkbox" checked={fields.managedGoals} disabled={!state.managedGoalsAvailable&&!fields.managedGoals} onChange={field('managedGoals')}/><span><strong>启用托管任务</strong><small>{state.managedGoalsAvailable?'沿用当前游戏账号和 DSH 默认模型。连接后，在 Minecraft 会话中说「把走到橡树旁交给托管任务，到了告诉我」。':'开启需安装包含托管核心的插件包。'}</small></span></label>
         <label>配置目标 <small>留空则先进入游戏；连接时，已结束、受阻或暂停的旧目标可由不同的新目标替换，进行中的目标保留。</small><textarea value={fields.goal} onChange={field('goal')} rows={2} maxLength={3000}/></label>
         <label className="mc-toggle"><input type="checkbox" checked={fields.newSession} onChange={field('newSession')}/><span><strong>新建会话</strong><small>不继承旧会话目标与对话，保留角色、皮肤、账号和服务器笔记。正常保存与重连沿用会话；要重做已完成的同一目标，可勾选此项。</small></span></label>
         {state.fields?.hasSession&&<button type="button" disabled={busy||opening} onClick={()=>action('save',{newSession:true})}>重置会话并保存配置</button>}
+        <details><summary>高级：为本角色单独选择系统 2 模型（默认沿用 DSH 配置）</summary>
+          <label>系统 2 主模型（LLM）<select value={dshRouteValue} onChange={e=>{const raw=e.target.value;if(!raw){updateFields({mainModelProvider:'',mainModelId:''});return;}const idx=raw.indexOf('\n');updateFields({mainModelProvider:raw.slice(0,idx),mainModelId:raw.slice(idx+1)});}}>
+            <option value="">沿用当前 DSH 默认模型（推荐）</option>
+            {hasSavedDshRoute&&<option value={dshRouteValue}>{fields.mainModelProvider} / {fields.mainModelId}</option>}
+            {dshModelList.map((m:any)=><option key={`${m.provider}\n${m.model}`} value={`${m.provider}\n${m.model}`}>{m.providerLabel} / {m.modelLabel}</option>)}
+          </select><small>所有 DSH 文本推理 / 规划模型均作为系统 2 运行；留空则始终跟随你在 DSH 顶部切换的模型。</small></label>
+          <div className="mc-setup-row">
+            <label>手动 Provider ID<input value={fields.mainModelProvider} onChange={field('mainModelProvider')} maxLength={120} placeholder="留空则沿用默认"/></label>
+            <label>手动 Model ID<input value={fields.mainModelId} onChange={field('mainModelId')} maxLength={200} placeholder="留空则沿用默认"/></label>
+          </div>
+        </details>
         <details><summary>协议与服务器登录密码</summary><label>Java 协议版本 <small>默认自动识别服务器</small><input value={fields.version} onChange={field('version')} placeholder="auto，例如 1.21.11" maxLength={32}/></label>
           <label>服务器 /login 密码 <small>普通服务器留空</small><input type="password" value={password} onChange={e=>setPassword(e.target.value)} maxLength={128} autoComplete="current-password" placeholder={state.fields?.hasLoginPassword?'已保存，留空沿用':'仅明确要求 /login 时填写'}/></label><small>未配置时不发送登录或注册命令。密码仅保存到当前 profile 的私有文件。</small>
           <p className="mc-setup-footnote"><a href="https://github.com/jcs130/dsh-minecraft-agent/blob/main/docs/qiandengji-invitation.md" target="_blank" rel="noopener noreferrer">可选：千灯纪邀请接入</a></p></details>
@@ -72,6 +119,30 @@ export function QuickSetupView({state,onAction,onBack}: {state:any;onAction:(act
         <label className="mc-toggle"><input type="checkbox" checked={fields.viewerEnabled} onChange={field('viewerEnabled')}/><span><strong>启用网页游戏画面</strong><small>关闭后仍可连接、执行任务并查看决策。</small></span></label>
         <p className="mc-setup-footnote">进入画面后，在「画质与特效」中分别关闭粒子、波纹／光环／技能提示、雨雪和动态阴影；即时生效并保存在当前浏览器。</p>
         <label>游戏工具集<select value={fields.toolProfile} onChange={field('toolProfile')}><option value="lean">简洁目录 · 按需读取帮助</option><option value="full">完整目录</option></select></label><p className="mc-setup-footnote">实体视线、未加载区域和身体动作的安全检查保持生效。矿透开关不提供完整矿脉真值。</p>
+        <h2 style={{fontSize:16,marginTop:20}}>系统 1 专用决策模型（可选，如 Jev）</h2>
+        <label>系统 1 状态<select value={fields.system1Mode} onChange={field('system1Mode')}>
+          <option value="off">未启用（默认：检索用向量，规划全部由系统 2 LLM 负责）</option>
+          <option value="custom">启用 Jev / 专用快决策端点</option>
+        </select><small>系统 1 为 Jev 这类专用快速裁决模型；普通 DSH 用户没有也完全不影响，默认用本地向量检索 + 系统 2 推理。</small></label>
+        {fields.system1Mode==='custom'&&<>
+          <label>决策端点协议<select value={fields.system1Protocol} onChange={field('system1Protocol')}>
+            <option value="native">Jev / 本地原生快决策协议 (native)</option>
+            <option value="openai-chat">兼容 Chat Completions (/chat/completions)</option>
+            <option value="openai-responses">兼容 Responses (/responses)</option>
+          </select></label>
+          <label>决策端点 URL<input value={fields.system1Endpoint} onChange={field('system1Endpoint')} maxLength={1000} placeholder={fields.system1Protocol==='native'?'http://127.0.0.1:8000':'https://api.example.com/v1/chat/completions'}/></label>
+          <div className="mc-setup-row">
+            <label>决策模型名<input value={fields.system1Model} onChange={field('system1Model')} maxLength={200} placeholder={fields.system1Protocol==='native'?'可选，例如 jev-latest':'例如 decision-model'}/></label>
+            <label>API Key 环境变量名<input value={fields.system1ApiKeyEnv} onChange={field('system1ApiKeyEnv')} maxLength={120} placeholder="可选，如 MC_DECIDER_KEY"/></label>
+          </div>
+          <small>仅读取本机环境变量中的密钥引用，密钥明文不会写入配置文件。</small>
+          <details><summary>系统 1 高级参数</summary>
+            <div className="mc-setup-row">
+              <label>快决策超时（毫秒，200–5000）<input type="number" min={200} max={5000} value={fields.system1TimeoutMs} onChange={e=>updateFields({system1TimeoutMs:e.target.value===''?'':Number(e.target.value)})}/></label>
+              <label>战斗战术快决模式<select value={fields.system1CombatMode} onChange={field('system1CombatMode')}><option value="off">关闭</option><option value="shadow">影子模式（仅观测记录）</option><option value="act">实战接管（高频闪避/格挡）</option></select></label>
+            </div>
+          </details>
+        </>}
       </>}
       {tab==='persona'&&<>
         <CharacterCardPanel state={state} fields={fields} onSelect={selectCard} onAction={onAction} disabled={busy||opening}/>
@@ -98,9 +169,19 @@ export function QuickSetupView({state,onAction,onBack}: {state:any;onAction:(act
         {referenceInfo&&<p role="status">{referenceInfo.status==='ready'?`索引可读：${referenceInfo.index.pages} 页，${referenceInfo.index.chunks} 个片段。历史资料版本仍需核对。`:'索引未配置或状态未确认。原版知识仍可用。'}</p>}
         <label style={{marginTop:20}}>内置服务器笔记检索<select value={fields.notebookMode} onChange={field('notebookMode')}><option value="local-vector">离线 CPU 词元向量 + 关键词</option><option value="local">仅关键词</option><option value="vector">自定义 embeddings 语义向量</option></select><small>本地笔记始终保留。内置 CPU 向量不下载模型，计算词元相似度，不冒充神经语义模型。</small></label>
         {fields.notebookMode==='vector'&&<><label>Embeddings 完整地址<input value={fields.embeddingEndpoint} onChange={field('embeddingEndpoint')} maxLength={1000} placeholder="http://127.0.0.1:端口/v1/embeddings"/></label><label>向量模型<input value={fields.embeddingModel} onChange={field('embeddingModel')} maxLength={200}/></label><label>密钥环境变量名<input value={fields.embeddingKeyEnv} onChange={field('embeddingKeyEnv')} maxLength={120} placeholder="可留空；不填写密钥本身"/></label><small>仅在显式记录、同步和查询笔记时调用该服务；故障回退关键词并报告。HTTPS 或本机回环的 /embeddings 地址同时用于技能、帮助与经验的统一检索重排。</small></>}
+        <h2 style={{fontSize:16,marginTop:24}}>版本与自动更新</h2>
+        <p>当前插件版本：<strong>v{currentUpdate?.currentVersion??state.adapterVersion??'未知'}</strong>{currentUpdate?.checkedAt?` · 上次检查：${currentUpdate.checkedAt}`:''}</p>
+        <label className="mc-toggle"><input type="checkbox" checked={fields.autoCheckUpdates} onChange={field('autoCheckUpdates')}/><span><strong>启动时自动检查 GitHub 更新</strong><small>默认开启；后台轻量检查新版本，不自动重连游戏。</small></span></label>
+        <label className="mc-toggle"><input type="checkbox" checked={fields.autoInstallUpdates} onChange={field('autoInstallUpdates')}/><span><strong>空闲时自动安装更新</strong><small>默认关闭；仅在未连接游戏且 DSH 支持插件管理器热更新时自动下载、校验 SHA-256 并安装。</small></span></label>
+        <label>更新通道<select value={fields.updateChannel} onChange={field('updateChannel')}><option value="prerelease">包含预览版（rc / stable，推荐）</option><option value="stable">仅正式稳定版</option></select></label>
+        {currentUpdate?.updateAvailable&&<div className="mc-setup-opening" role="status"><strong>发现新版本：v{currentUpdate.latest?.version}</strong>{currentUpdate.latest?.notes&&<small style={{marginTop:6,whiteSpace:'pre-wrap'}}>{currentUpdate.latest.notes.slice(0,500)}</small>}</div>}
+        {currentUpdate?.error&&<p className="mc-setup-error" role="alert">{currentUpdate.error}</p>}
+        {currentUpdate?.manualCommand&&currentUpdate?.phase==='manual-required'&&<small>本地包已下载并校验：<code>{currentUpdate.downloadedPath}</code><br/>可执行升级命令：<code>{currentUpdate.manualCommand}</code></small>}
       </>}
-    </fieldset>{!opening&&<div className="mc-setup-actions"><button type="button" disabled={busy} onClick={()=>action('save')}>仅保存配置</button><button className="mc-setup-connect" type="submit" disabled={busy||!state.model}>{busy?'处理中…':'保存并连接游戏'}</button></div>}</form>}
-    {(error||state.error)&&<p className="mc-setup-error" role="alert">{error||state.error}</p>}{notice&&<p role="status">{notice}</p>}<p className="mc-setup-footnote">凭据留在本机。普通聊天默认公屏；实际入服以认证和世界就绪为准。</p>
+    </fieldset>
+    {tab==='plugins'&&<div className="mc-setup-actions" style={{marginTop:12}}><button type="button" disabled={busy} onClick={()=>runUpdate('check')}>检查更新</button>{currentUpdate?.updateAvailable&&<button className="mc-setup-connect" type="button" disabled={busy} onClick={()=>runUpdate('install')}>立即更新至 v{currentUpdate.latest?.version}</button>}</div>}
+    {!opening&&<div className="mc-setup-actions"><button type="button" disabled={busy} onClick={()=>action('save')}>仅保存配置</button><button className="mc-setup-connect" type="submit" disabled={busy||!hasMainModel}>{busy?'处理中…':'保存并连接游戏'}</button></div>}</form>}
+    {fullError&&<p className="mc-setup-error" role="alert">{fullError}</p>}{sessionBusyError&&!opening&&<button type="button" disabled={busy} onClick={()=>action('configure',{newSession:true})}>以新会话重新连接</button>}{notice&&<p role="status">{notice}</p>}<p className="mc-setup-footnote">凭据留在本机。普通聊天默认公屏；实际入服以认证和世界就绪为准。</p>
   </div>;
 }
 const CSS=`.mc-first-run{max-width:780px;margin:auto;padding:26px 28px;color:#dcebe5;font:13px/1.6 system-ui,"Microsoft YaHei",sans-serif}.mc-first-run *{box-sizing:border-box}.mc-first-run h1{margin:5px 0 8px;font-size:23px}.mc-first-run p{color:#aab9b0;margin:8px 0 16px}.mc-first-run label{display:flex;flex:1;min-width:0;flex-direction:column;gap:5px;margin-bottom:14px;font-size:12px}.mc-first-run input,.mc-first-run select,.mc-first-run textarea{width:100%;min-width:0;border:1px solid #40564a;border-radius:7px;padding:8px 10px;background:#18231d;color:#e6f0e9;font:inherit}.mc-first-run :focus-visible{outline:2px solid #91c6a7;outline-offset:2px}.mc-first-run small{display:block;font-size:11px;color:#96aa9e;font-weight:normal}.mc-first-run button{border:1px solid #40564a;border-radius:7px;padding:7px 11px;background:#1d2b23;color:#dcebe5;font:inherit;cursor:pointer}.mc-first-run button:disabled{opacity:.5;cursor:default}.mc-first-run button[aria-pressed=true]{background:#315b46;border-color:#91c6a7}.mc-first-run fieldset{margin:0;padding:0;border:0;min-width:0}.mc-setup-heading,.mc-setup-row,.mc-setup-actions,.mc-skin-row{display:flex;gap:14px;align-items:flex-start}.mc-setup-heading{justify-content:space-between;align-items:center}.mc-setup-eyebrow{font-size:10px;letter-spacing:2px;color:#91c6a7}.mc-setup-model{border-left:3px solid #91c6a7;background:#18231d;border-radius:6px;padding:10px 13px;margin:16px 0;display:flex;flex-direction:column;overflow-wrap:anywhere}.mc-setup-model>span{font-size:10px;color:#91c6a7}.mc-setup-tabs{display:flex;gap:5px;flex-wrap:wrap;padding:0 0 16px;margin-bottom:8px;border-bottom:1px solid #35463b}.mc-setup-tabs button{font-size:12px;flex:1;white-space:nowrap}.mc-first-run .mc-toggle{flex-direction:row;align-items:flex-start;gap:10px;border:1px solid #35463b;padding:12px;border-radius:8px}.mc-first-run .mc-toggle input{width:16px;height:16px;flex:none;margin-top:3px}.mc-preset-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:16px}.mc-skin-preview{width:112px;height:112px;object-fit:contain;image-rendering:pixelated;border:1px solid #40564a;background:#27342b}.mc-skin-row>div{flex:1;min-width:0}.mc-first-run details{border-top:1px solid #35463b;padding:10px 0 15px}.mc-first-run summary{cursor:pointer;margin-bottom:12px;font-size:12px}.mc-setup-actions{margin-top:20px;align-items:stretch}.mc-setup-actions button{flex:1}.mc-first-run .mc-setup-connect{background:#9bd0af;color:#14261b;font-weight:600}.mc-first-run .mc-setup-footnote{font-size:10px;margin:12px 0;color:#91a89a}.mc-setup-footnote a{color:#a7dbbd}.mc-first-run .mc-setup-error{color:#f1b6ac}.mc-setup-opening{padding:12px;border:1px solid #40564a;border-radius:8px;margin-bottom:16px}.mc-setup-opening button{display:block;margin-top:8px}@media(max-width:520px){.mc-first-run{padding:20px 14px}.mc-setup-row,.mc-setup-heading{flex-direction:column;gap:0}.mc-setup-tabs button{flex:1 0 30%}.mc-first-run h1{font-size:21px}.mc-skin-preview{width:80px;height:80px}.mc-setup-actions{flex-direction:column;gap:8px}}`;
