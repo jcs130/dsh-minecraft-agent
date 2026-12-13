@@ -1,0 +1,124 @@
+name: Reproduce and publish the verified rc.36 prerelease
+on:
+  push:
+    branches: [release/rc36-managed]
+    paths: ['.github/workflows/release-rc36.yml']
+permissions:
+  contents: read
+concurrency:
+  group: release-minecraft-rc36
+  cancel-in-progress: false
+env:
+  TARGET: '1b0c87e16de950f02d07d30827601cf4c1073088'
+  ARCHIVE: jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz
+  EXPECTED: 'c9e44ea6192c79bd9fbcb933c29f70575b2cdf83ee8d7585b0f0d76a1b1daa9f'
+jobs:
+  reproduce:
+    if: github.repository == 'jcs130/dsh-minecraft-agent'
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TARGET }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Match the reviewed Windows source line endings
+        shell: bash
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          node <<'NODE'
+          const fs = require('node:fs');
+          const { execFileSync } = require('node:child_process');
+          const lf = new Set([
+            'candidate-sources.json', 'examples/harness/harness2.json', 'docs/harness2.md',
+            'docs/managed-minecraft.md', 'README-INSTALL.md', 'README.en.md', 'README.md',
+            'src/harness-practice.mjs', 'src/harness-recovery.mjs', 'src/harness-system1.mjs',
+            'src/harness2.mjs', 'src/managed-core.mjs', 'src/mc-harness.mjs', 'src/profile-settings.mjs',
+          ]);
+          const files = execFileSync('git',['ls-files','-z'], {encoding:'utf8'}).split('\0');
+          for (const f of files) {
+            if (!/^(LICENSE|.+\.(?:md|mjs|json|patch|yml|svg))$/.test(f) || f.startsWith('.github/')) continue;
+            const source = fs.readFileSync(f,'utf8');
+            fs.writeFileSync(f,source.replace(/\r?\n/g,lf.has(f) ? '\n' : '\r\n'));
+          }
+          NODE
+      - name: Build both SDK copies and verify against the accepted archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -v
+          npm install --prefix "$RUNNER_TEMP/npm-tool" --ignore-scripts --no-fund --no-audit npm@11.6.2
+          npmcli="$RUNNER_TEMP/npm-tool/node_modules/npm/bin/npm-cli.js"
+          node "$npmcli" ci --ignore-scripts --no-audit --no-fund
+          url=$(node -p "require('./package-lock.json').packages['node_modules/agent-mc-world'].resolved" | tr -d '\r')
+          curl -fsSL --retry 3 --max-time 300 "$url" -o "$RUNNER_TEMP/core.tgz"
+          node "$npmcli" run pack:managed -- "$RUNNER_TEMP/core.tgz" out
+          cd out
+          printf '%s  %s\n' "$EXPECTED" "$ARCHIVE" > "$ARCHIVE.sha256"
+          sha256sum "$ARCHIVE"
+          sha256sum -c "$ARCHIVE.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: managed-rc36
+          path: out/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+  publish:
+    needs: reproduce
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: managed-rc36
+      - name: Publish only the hash-matched files at the tested commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: jcs130/dsh-minecraft-agent
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$EXPECTED" "$ARCHIVE" | cmp - "$ARCHIVE.sha256"
+          sha256sum -c "$ARCHIVE.sha256"
+          test "$(stat -c '%s' "$ARCHIVE")" = '151232784'
+          cat > notes.md <<'NOTES'
+          ### Minecraft Agent for DSH · 0.3.0-rc.36
+          
+          直连与托管核心统一到 `agent-mc-world@0.5.7-rc.160-preview.353`。本次发布的一体包内含 Viewer 和 Web Console，适用于 Node.js 24。普通服务器使用 `serverPack: none`，仅在选择千灯纪后加载对应资料包。
+          
+          - 保留直接控制、Mineflayer 脚本、托管任务、取消、原 ID 回执、游戏记忆和事件流。
+          - 系统一通过 `createDecisionPort` 注入 StartLux 或 Jev 专用快速决策模型。主模型、系统一与 Harness² 分开配置。
+          - Harness² 支持失败识别、训练、离线回放、试用、采纳、复用与撤回。训练须单独启用。
+          
+          ### 安装或从 rc.34 / rc.35 升级
+          
+          在 DSH 的 Minecraft 插件中选择预发布渠道并检查更新。如遇 GitHub API 限流或大文件下载超时，请直接下载本页的 `.tgz` 和 `.tgz.sha256`，核对哈希后，通过 DSH「插件 → 添加插件」安装本地一体包。若提示重启，重启 DSH 后核对插件 `0.3.0-rc.36` 和核心 `0.5.7-rc.160-preview.353`。
+          
+          DSH Web CLI 用户可以在专用 web profile 执行
+          
+          ```sh
+          dsh plugin --profile web add https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.36/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz
+          ```
+          
+          安装完成后在 Minecraft 侧栏配置模型、服务器和角色，连接后发送任务或设置持续目标。
+          
+          **SHA-256**
+          
+          - 一体包 `c9e44ea6192c79bd9fbcb933c29f70575b2cdf83ee8d7585b0f0d76a1b1daa9f`
+          - MC 核心 `6edbc8649150eced4c103dc7ac73f5ab2a17be6d2593260fd6eccea1d79d613d`
+          
+          [安装与校验](https://github.com/jcs130/dsh-minecraft-agent/blob/v0.3.0-rc.36/docs/managed-minecraft.md) · [模型和 Harness²](https://github.com/jcs130/dsh-minecraft-agent/blob/v0.3.0-rc.36/docs/harness2.md) · [发布前验收记录](https://github.com/jcs130/dsh-minecraft-agent/tree/v0.3.0-rc.36/docs/verification-353)
+          
+          本次为 GitHub 预发布，不更新 npm。已用独立 Java 协议 1.21.1 本机测试服和测试模型验证动作回执及 3D 画面。外部服务器、真实模型、云端 Jev 和语音服务仍待独立验收。
+          NOTES
+          gh release create v0.3.0-rc.36 "$ARCHIVE" "$ARCHIVE.sha256" --target "$TARGET" \
+            --prerelease --latest=false --title 'DSH Minecraft Agent 0.3.0-rc.36 · MC preview.353 + Viewer' --notes-file notes.md
+          gh release view v0.3.0-rc.36 --json url,isPrerelease,isDraft,assets --jq '{url,isPrerelease,isDraft,assets:[.assets[]|{name,size,digest}]}'
