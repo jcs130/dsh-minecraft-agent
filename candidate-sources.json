@@ -1,13 +1,10 @@
 {
   "schema": "dsh-minecraft-candidates/v1",
-  "adapterVersion": "0.3.0-rc.26",
+  "adapterVersion": "0.3.0-rc.36",
   "publication": {
-    "status": "verified-release-candidate-awaiting-npm-publication",
+    "status": "local-managed-candidate",
     "registryPublished": false,
-    "githubPublished": false,
-    "updatedAt": "2026-11-01T20:39:18.520886+00:00",
-    "previousPublishedVersion": "0.3.0-rc.24",
-    "note": "Build-time snapshot; immutable registry receipts are recorded separately."
+    "githubPublished": false
   },
   "dsh": {
     "repository": "https://github.com/deepseek-ai/deepseek-harness",
@@ -53,15 +50,15 @@
       "role": "core",
       "repository": "https://github.com/jcs130/minecraft-ai-friend",
       "sourceDirectory": "packages/agent-mc-world",
-      "commit": "8c79d72dccb84b9318557826b2b823800174130e",
+      "commit": "d9ee112aa5012a6f3a0bdd44f4fc4330ffb32883",
       "sourceStatus": "release-source-pushed",
-      "version": "0.5.7-rc.153",
-      "url": "https://registry.npmjs.org/agent-mc-world/-/agent-mc-world-0.5.7-rc.153.tgz",
-      "sha256": "6e6d9d66b33c0e684b5966e0e99093fa35c515fb6e22fdcc068efffc2645d0e5",
-      "integrity": "sha512-AXFCt70BiomWdNICBQGjTay2mqU2EfpMqNCct+tQih1wG4q2WxPsu97XVFkFdCU0G28c+c6lM1LU6+ryWJ4Qkg==",
+      "version": "0.5.7-rc.160-preview.353",
+      "url": "https://github.com/jcs130/minecraft-ai-friend/releases/download/agent-mc-world-v0.5.7-rc.160-preview.353/agent-mc-world-0.5.7-rc.160-preview.353.tgz",
+      "sha256": "6edbc8649150eced4c103dc7ac73f5ab2a17be6d2593260fd6eccea1d79d613d",
+      "integrity": "sha512-KeIC/HaNqfN8q+e7egQCXajvbLBmAZcvGA767fwKnRhEFtaNo+PxB73F3B6JJL2k+EZ9XCkEBm2cXVh0++efkw==",
       "published": true,
-      "registryPublished": true,
-      "artifactFile": "agent-mc-world-0.5.7-rc.153.tgz",
+      "registryPublished": false,
+      "artifactFile": "agent-mc-world-0.5.7-rc.160-preview.353.tgz",
       "sourcePushed": true,
       "archiveBytesPreserved": true
     },
@@ -69,21 +66,21 @@
       "role": "server-pack",
       "repository": "https://github.com/jcs130/cortico-world-qiandengji",
       "sourceDirectory": "packages/qiandengji",
-      "version": "0.5.0-rc.49",
-      "peerCore": "^0.5.7-rc.153",
-      "url": "https://registry.npmjs.org/agent-mc-qiandengji/-/agent-mc-qiandengji-0.5.0-rc.49.tgz",
-      "sha256": "8ebc59360f661f509f7c58bb35c315153b50ea61a53478eb6ff840f9e6e96412",
-      "integrity": "sha512-aulO95m9eRnAECTl3WtpcyziEqktg8LLUv0MRxcncsVifyAw3G3ASoGPOIFX0V6sXxU2mE09SWKQHHCa1riAkw==",
-      "commit": "6f028a0a97d43620e4da2d12006c0aea5263e825",
+      "version": "0.5.0-rc.50-preview.110",
+      "peerCore": "^0.5.7-rc.160-preview.353",
+      "url": "https://github.com/jcs130/cortico-world-qiandengji/releases/download/cortico-world-mc-task-agent-v0.1.0-rc.149/agent-mc-qiandengji-0.5.0-rc.50-preview.110.tgz",
+      "sha256": "9d66bb46cbe59f8965a0a1b243bfebc0eecbd03e5bcef4f848c41438aaa34482",
+      "integrity": "sha512-M3LptiOEdJtq4nT74bFlWdpQG36lQmNcYO6vMOpuAWBPlC8UuIhglD/4eXKYczG+Wh8PbZCh4ELEXe4cIhcDow==",
+      "commit": "595a2606bd53644b7e6d674cc18408ec9fad034d",
       "published": true,
-      "registryPublished": true,
-      "artifactFile": "agent-mc-qiandengji-0.5.0-rc.49-8ebc5936.tgz",
+      "registryPublished": false,
+      "artifactFile": "agent-mc-qiandengji-0.5.0-rc.50-preview.110.tgz",
       "archiveBytesPreserved": true
     }
   ],
   "viewer": {
     "repository": "https://github.com/jcs130/mc-visual-console",
-    "commit": "5e9405067bd1eda4a23abc06f6b70383154c9408",
+    "commit": "791bcaa22c4887fecb558c8ecae4178aa12b02b0",
     "assetPack": "java-1.21.1",
     "additionalPacks": [
       "java-1.20.6",
@@ -91,8 +88,8 @@
       "java-1.21.5"
     ],
     "preset": null,
-    "artifact": "vendor/mc-visual-console-java-1.21.1-5e940506-compatible.tgz",
-    "sha256": "163b056c3e61f9197a8fa9453d5bf550fe533a607e9bea4874a5bbe651de23cf",
+    "artifact": "vendor/mc-visual-console-java-1.21.1-791bcaa2-compatible.tgz",
+    "sha256": "28def67c20140aeafc5531982cba1e3d4f4cac8df92b5b70677487807388ab5b",
     "soundPacks": [
       "java-1.21.1-sounds",
       "java-1.20.6-sounds",
@@ -104,7 +101,8 @@
       "1.21.1": "exact-version-separate-download",
       "1.20.6": "exact-version-separate-download",
       "1.21.11": "disabled-no-original-audio-pack",
-      "1.21.5": "disabled-no-original-audio-pack"
+      "1.21.5": "disabled-no-original-audio-pack",
+      "26.1": "official-index-hash-verified-local-generated-overlay"
     },
     "deferredAudioInput": {
       "package": "agent-mc-world@0.5.7-rc.85",
@@ -112,8 +110,8 @@
       "filesCheckedAgainstCurrentSharedAssetPacks": 28
     },
     "previousFrozenInput": {
-      "commit": "c0b9a7a6772c2f4de8c502a091af10f363bc427a",
-      "sha256": "3e2d3d9e79e496569eaa03675ba5f173be6871a4122700718e9af4adc9092916"
+      "commit": "b7d46fb9c3d88f1db080a6bfba819aaa67a1a44c",
+      "sha256": "39230991657f0bc33a791eadbcbc01aca53dac8bb73639254ac1bf9da466c310"
     },
     "originalAssetInput": {
       "commit": "4da993d1d96e79c7ba195ef38d49976250a621aa",
@@ -128,58 +126,186 @@
       {
         "version": "1.21.1",
         "clientJarSha256": "499f6897d1837516680f3114072d8106e11c9adcd933fe5cf051b551089b0c99",
-        "browserBundleSha256": "2ed8dbaf6c3d7c7af8142295e1045be4589ac89f2fe744397316413b6b99b4e4",
-        "mesherSha256": "2d3c925683f77dc18bad734e85d192c756b0431136216fcc02d475742bef2f21",
+        "browserBundleSha256": "edbe9c64eb5b23fe526392380f9477c09bdabc62111d12a6ba6204eee8d714fc",
+        "mesherSha256": "eccc36223eb41b696a3cbedf31a80b3b6b101323f2e71578fc77699fc38e5074",
         "buildSource": {
-          "sourceSha256": "61dd653deed86152d8ae7a110f96c253cf0150f9dec690f76cffd83eb44d1d60",
-          "sourceFiles": 423,
+          "sourceSha256": "81f9178fbe46bb338514e914442195b42a81872c4d6aa4565e16db913bb4d1f1",
+          "sourceFiles": 467,
           "scope": "renderer_source_host_adapters_and_asset_preparation"
         },
         "preset": null,
-        "armorTextureCount": 15
+        "armorTextureCount": 15,
+        "viewerContent": {
+          "schemaVersion": 1,
+          "manifestSha256": "74196bbd631bde37c4548508bd5a036e4283cc092f950e8015d1a53976e2bed3",
+          "particleAtlasSha256": "e7eda4d74d77d471be3e198b39fc493729b90bcdbe8451a7e7fb5eec51b4abf2",
+          "capabilities": {
+            "serverParticleProtocol": true,
+            "mapPixels": true,
+            "itemFrameMaps": true,
+            "heldMapPreview": true,
+            "mapDecorations": false
+          },
+          "nativeParticlePhysicsParityVerified": false,
+          "javaFramePixelParityVerified": false
+        },
+        "textDisplays": {
+          "schemaVersion": 1,
+          "manifestSha256": "bdc8fa642455555058c00778cd6a81ea0b0e7b27ccf6b146a29fc332c710c837",
+          "assetIndexSha1": "e5cb391af96038a8af638bf7cc7f2be44bc4b843",
+          "defaultFontSourceVerified": true,
+          "javaTextPixelParityVerified": false
+        },
+        "rebuiltForThisArchive": true,
+        "rendererUpstreamMerge": "791bcaa22c4887fecb558c8ecae4178aa12b02b0"
       },
       {
         "version": "1.20.6",
         "clientJarSha256": "02dfd345ac1ad55692d5dbc8486ac7e4fea72cd54ac494a79cd48963048e56b2",
-        "browserBundleSha256": "e2876f225f8f0b7e87130f6861a16c92ed29c7484008ea9bc308722d5e8e23d8",
-        "mesherSha256": "60348a1993e46c943aba13a127ecdbab1210ad60441f76ca60c0b2cb40d1f263",
+        "browserBundleSha256": "c02300a50cc41a69381b89dad2ec138b920cf45be03e2f9c016168e6eddb6358",
+        "mesherSha256": "0dce439b61fe1af9cdae6ee555c5ce4c64d138baee1cd0e3f4a903d204841683",
         "buildSource": {
-          "sourceSha256": "61dd653deed86152d8ae7a110f96c253cf0150f9dec690f76cffd83eb44d1d60",
-          "sourceFiles": 423,
+          "sourceSha256": "81f9178fbe46bb338514e914442195b42a81872c4d6aa4565e16db913bb4d1f1",
+          "sourceFiles": 467,
           "scope": "renderer_source_host_adapters_and_asset_preparation"
         },
         "preset": null,
-        "armorTextureCount": 15
+        "armorTextureCount": 15,
+        "viewerContent": {
+          "schemaVersion": 1,
+          "manifestSha256": "8c71ed85c1b9e24b35ac6051af13177f0f39561853d2e2441edce1c65e15b4fa",
+          "particleAtlasSha256": "e7eda4d74d77d471be3e198b39fc493729b90bcdbe8451a7e7fb5eec51b4abf2",
+          "capabilities": {
+            "serverParticleProtocol": true,
+            "mapPixels": true,
+            "itemFrameMaps": true,
+            "heldMapPreview": true,
+            "mapDecorations": false
+          },
+          "nativeParticlePhysicsParityVerified": false,
+          "javaFramePixelParityVerified": false
+        },
+        "textDisplays": {
+          "schemaVersion": 1,
+          "manifestSha256": "7fcc5a783c1f4179b0abf3cbf0d350e07c783ca71c4a5553f54c7b2ba30ec381",
+          "assetIndexSha1": "2395c5add7c32697a5c80a29898ff5921340f92b",
+          "defaultFontSourceVerified": true,
+          "javaTextPixelParityVerified": false
+        },
+        "rebuiltForThisArchive": true,
+        "rendererUpstreamMerge": "791bcaa22c4887fecb558c8ecae4178aa12b02b0"
       },
       {
         "version": "1.21.11",
         "clientJarSha256": "1473c9489ac50fda3c435049a76a70d61a10b8610db27f5ba9d8756b686cd3bd",
-        "browserBundleSha256": "3cf9b7f72dcf1baf316cd85a79c5599ddd03c19fded19defce584fdbec6a6551",
-        "mesherSha256": "4380630138ce835f228cc0bd2b52aecf4e62d2d7e8d32ff46c9079285ba5c926",
+        "browserBundleSha256": "d2c4eb84297150befef06b6263d32dcf3ef638b4791a09cc0150c35a8d3476ba",
+        "mesherSha256": "59f16d54e5b172e0c0f64b3697fad7eb8e5d52b34095a6bcf1d341c7593be57e",
         "buildSource": {
-          "sourceSha256": "61dd653deed86152d8ae7a110f96c253cf0150f9dec690f76cffd83eb44d1d60",
-          "sourceFiles": 423,
+          "sourceSha256": "81f9178fbe46bb338514e914442195b42a81872c4d6aa4565e16db913bb4d1f1",
+          "sourceFiles": 467,
           "scope": "renderer_source_host_adapters_and_asset_preparation"
         },
         "preset": null,
-        "armorTextureCount": 17
+        "armorTextureCount": 17,
+        "viewerContent": {
+          "schemaVersion": 1,
+          "manifestSha256": "3a886d90fdc295c55b302c0bb588c8dc1f5b174631e0f604fbf65602ff9cd25d",
+          "particleAtlasSha256": "3e91b2285cd0c3b9480bb545925e27d0d5872b8a9836de79e837968a510a78c9",
+          "capabilities": {
+            "serverParticleProtocol": true,
+            "mapPixels": true,
+            "itemFrameMaps": true,
+            "heldMapPreview": true,
+            "mapDecorations": false
+          },
+          "nativeParticlePhysicsParityVerified": false,
+          "javaFramePixelParityVerified": false
+        },
+        "textDisplays": {
+          "schemaVersion": 1,
+          "manifestSha256": "403280718d867d84b32dd4cbd1cf06c60f6fffc38b5bcfa39ec342383a5ea89c",
+          "assetIndexSha1": "a2f0558bd140ae4f8f6a48d0ea6f1dbc16a84baa",
+          "defaultFontSourceVerified": true,
+          "javaTextPixelParityVerified": false
+        },
+        "rebuiltForThisArchive": true,
+        "rendererUpstreamMerge": "791bcaa22c4887fecb558c8ecae4178aa12b02b0"
       },
       {
         "version": "1.21.5",
         "clientJarSha256": "522672ad20b460c02c2e39b6c5035ef6a849af28eb11ab2ac7eb293d395a8c11",
-        "browserBundleSha256": "ed862185cacd8d510afa0c413a91e63aafcc76e47b33adff072c11466c19f09a",
-        "mesherSha256": "c4951379058f0b99d7851ef3f57c67070c683ad4dd678051e39a048783c47534",
+        "browserBundleSha256": "668f692733e41f411b0cf28dd03a592363a9039ad76f3d275c457edce1f2645f",
+        "mesherSha256": "9362f28e5aa484204b9fe16752912fedc61e02a75516ce3f995bfe06c36c8fd2",
         "buildSource": {
-          "sourceSha256": "61dd653deed86152d8ae7a110f96c253cf0150f9dec690f76cffd83eb44d1d60",
+          "sourceSha256": "81f9178fbe46bb338514e914442195b42a81872c4d6aa4565e16db913bb4d1f1",
+          "sourceFiles": 467,
+          "scope": "renderer_source_host_adapters_and_asset_preparation"
+        },
+        "preset": null,
+        "armorTextureCount": 15,
+        "viewerContent": null,
+        "textDisplays": null,
+        "rebuiltForThisArchive": true,
+        "rendererUpstreamMerge": "791bcaa22c4887fecb558c8ecae4178aa12b02b0"
+      },
+      {
+        "version": "26.1",
+        "clientJarSha256": "bc6194c61566b587f196090d730698f2191170f7580adb143e4ff839939d3840",
+        "officialClientSha1": "191771837687b766537a8c4607cb6fad79c533a1",
+        "metadataSha1": "389f92510868468e073b7a12f19e70a7bf8684cd",
+        "browserBundleSha256": "d2046ec759bd6206a13aa19959caf3dc1e5975b24dc48e7012b50e4c5a647a48",
+        "mesherSha256": "9dff67500d63371f6fca76ad14389e82435ee158d04519b049dff5e9e6909c53",
+        "buildSource": {
+          "sourceSha256": "707b06490cd32342a6a30273a019a79f5eadb8ed7f4289261d55e3e3f420008a",
           "sourceFiles": 423,
           "scope": "renderer_source_host_adapters_and_asset_preparation"
         },
         "preset": null,
-        "armorTextureCount": 15
+        "armorTextureCount": 17,
+        "overlay": "viewer-26.1-overlay.json",
+        "notInLockedVendorTgz": true,
+        "textDisplays": {
+          "schemaVersion": 1,
+          "manifestSha256": "7064eb7c0c9166a46de0c207cbba885dbfad5d8aeab9e991f48da195e5ce9466",
+          "assetIndexSha1": "49107cf4e5f961b086ac4f06f3c2c56142b023dc",
+          "defaultFontSourceVerified": true,
+          "javaTextPixelParityVerified": false
+        },
+        "viewerContent": {
+          "schemaVersion": 1,
+          "manifestSha256": "9ec01900f43f57083ba80135561ce5f6b229d78f9a214dbbdb755cf50fb7b3a1",
+          "particleAtlasSha256": "e841c349d4b69e0381db83982e532eece421f06d94d2b1f29d1afda4b3bca53f",
+          "capabilities": {
+            "serverParticleProtocol": true,
+            "mapPixels": true,
+            "itemFrameMaps": true,
+            "heldMapPreview": true,
+            "mapDecorations": false
+          },
+          "nativeParticlePhysicsParityVerified": false,
+          "javaFramePixelParityVerified": false
+        },
+        "rebuiltForThisArchive": false,
+        "rendererUpstreamMerge": "fa702804b3c42d779c9024d200a79622862c7611"
       }
     ],
     "runtimeRegistryVersion": 1,
-    "missingExactMaterials": "automatic-compatible-materials-with-actual-connection-registry"
+    "missingExactMaterials": "automatic-compatible-materials-with-actual-connection-registry",
+    "downloadUrl": "https://github.com/jcs130/mc-visual-console/releases/download/viewer-java-1.21.1-791bcaa2/mc-visual-console-java-1.21.1-791bcaa2-compatible.tgz",
+    "distribution": "Viewer release 791bcaa2. Rebuilt Java 1.20.6, 1.21.1, 1.21.5 and 1.21.11 browser bundles. Console, monitor, game assets and deferred audio remain from previousFrozenInput. External 26.1 overlay was not rebuilt.",
+    "included": true,
+    "audio": {
+      "mode": "explicit-first-setup",
+      "files": 7388,
+      "uniqueFiles": 3691
+    },
+    "sharedAssets": {
+      "aliases": 19653,
+      "objects": 5570,
+      "removedBytes": 11646707,
+      "objectBytes": 3321517,
+      "savedBytes": 8325190
+    }
   },
   "onboarding": {
     "docs": [
@@ -194,19 +320,7 @@
     "gameConnections": 0
   },
   "validation": {
-    "sourceTestsPassed": 295,
-    "sourceTestsSkipped": 1,
-    "build": true,
-    "officialStockHost": "0.2.1-rc.2",
-    "officialLoaderAndWorker": true,
-    "mcpTools": 41,
-    "compiledEngineIpc": true,
-    "offlineGameMemory": true,
-    "frameworkUnchanged": true,
-    "packedOfficialProfileInstall": "pending-separate-distribution-receipt",
-    "modelCalls": 0,
-    "gameConnections": 0,
-    "productionReloaded": false
+    "instructions": "docs/managed-minecraft.md"
   },
   "previousPublication": {
     "status": "published-npm-and-github",
@@ -762,5 +876,28 @@
     "sourceTestsSkipped": 1,
     "publishedCoreVerified": true,
     "publishedServerPackVerified": true
+  },
+  "rc26Publication": {
+    "status": "verified-release-candidate-awaiting-npm-publication",
+    "registryPublished": false,
+    "githubPublished": false,
+    "updatedAt": "2026-11-01T20:39:18.520886+00:00",
+    "previousPublishedVersion": "0.3.0-rc.24",
+    "note": "Build-time snapshot; immutable registry receipts are recorded separately."
+  },
+  "rc26Validation": {
+    "sourceTestsPassed": 295,
+    "sourceTestsSkipped": 1,
+    "build": true,
+    "officialStockHost": "0.2.1-rc.2",
+    "officialLoaderAndWorker": true,
+    "mcpTools": 41,
+    "compiledEngineIpc": true,
+    "offlineGameMemory": true,
+    "frameworkUnchanged": true,
+    "packedOfficialProfileInstall": "pending-separate-distribution-receipt",
+    "modelCalls": 0,
+    "gameConnections": 0,
+    "productionReloaded": false
   }
 }

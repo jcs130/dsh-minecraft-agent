@@ -96,7 +96,7 @@ test('dynamic practice exposes the real core contract and capability without mod
  const directory=await mkdtemp(join(tmpdir(),'dsh-dynamic-method-'));let calls=0,monitor;const effects=[];
  try{
  const tool=await configuredMethodPractice({ctx:{llm:{stream:()=>{calls++;throw Error('No model on help');}},effect:f=>effects.push(f()),systemPrompt:{context(){}}},
-  config:{name:'fixture',provider:'fixture',model:'fixture',harness2:{enabled:true,backend:'physics',worker:{command:'fixture-python',workspace:directory}}},
+  config:{name:'fixture',provider:'fixture',model:'fixture',harness2:{enabled:true,model:{provider:'lab',model:'optimizer'},backend:'physics',worker:{command:'fixture-python',workspace:directory}}},
   dataDir:directory,sessionId:'fixture-session',runtime:{tools:()=>[{name:'mc_script'}],currentFacts:()=>({experience:{scope:{realm:'fixture',account:'fixture',agent:'fixture'}}})},
   bridge:{call:()=>{calls++;throw Error('No body on help');}},onMonitor:v=>{monitor=v;}});
  assert.ok(tool.parameters.properties.op.enum.includes('stage'));assert.ok(tool.parameters.properties.methodId);assert.ok(!tool.parameters.properties.jobId);

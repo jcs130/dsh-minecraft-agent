@@ -1,5 +1,8 @@
 {
   "enabled": false,
+  "model": { "provider": "dedicated-training-provider", "model": "dedicated-training-model", "maxTokens": 4096 },
+  "autoRecovery": false,
+  "adoptRecovery": false,
   "backend": "physics",
   "seeds": [1, 2],
   "worker": {

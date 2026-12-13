@@ -1,7 +1,7 @@
 import {useState,useEffect} from 'react';
 import {NotebookView} from './notebook-view';
 import {CharacterCardPanel,CARD_CSS} from './character-card-view';
-const defaults={address:'',username:'',auth:'offline',version:'auto',name:'',goal:'',personaPreset:'custom',personality:'',backstory:'',initialMemory:'',continuousAutonomy:true,autoConnectOnStartup:false,managedGoals:false,mineralVision:false,viewerEnabled:true,listenPublicChat:true,toolProfile:'lean',skinModel:'classic',useLocalSkin:false,notebookMode:'local-vector',minedojoIndexFile:'',minedojoRetrieval:'hybrid',embeddingEndpoint:'',embeddingModel:'',embeddingKeyEnv:'',dshPreset:'',newSession:false,characterId:'',mainModelProvider:'',mainModelId:'',system1Mode:'off',system1Protocol:'native',system1Endpoint:'',system1Model:'',system1ApiKeyEnv:'',system1TimeoutMs:1200,system1CombatMode:'off',autoCheckUpdates:true,autoInstallUpdates:false,updateChannel:'prerelease'};
+const defaults={address:'',username:'',auth:'offline',version:'auto',name:'',goal:'',personaPreset:'custom',personality:'',backstory:'',initialMemory:'',continuousAutonomy:true,autoConnectOnStartup:false,managedGoals:false,mineralVision:false,viewerEnabled:true,listenPublicChat:true,toolProfile:'lean',skinModel:'classic',useLocalSkin:false,notebookMode:'local-vector',minedojoIndexFile:'',minedojoRetrieval:'hybrid',embeddingEndpoint:'',embeddingModel:'',embeddingKeyEnv:'',dshPreset:'',newSession:false,characterId:'',mainModelProvider:'',mainModelId:'',system1Mode:'off',system1Protocol:'native',system1Endpoint:'',system1Model:'',system1ApiKeyEnv:'',system1TimeoutMs:2000,system1CombatMode:'shadow',autoCheckUpdates:true,autoInstallUpdates:false,updateChannel:'prerelease'};
 const tabs=[['connection','连接'],['perception','感知与工具'],['persona','角色与皮肤'],['notebook','服务器笔记'],['plugins','DSH 插件']];
 const identityFields = ['address', 'auth', 'username'];
 function identityAddress(address: string) {
@@ -130,9 +130,9 @@ export function QuickSetupView({state,onAction,onBack}: {state:any;onAction:(act
             <option value="openai-chat">兼容 Chat Completions (/chat/completions)</option>
             <option value="openai-responses">兼容 Responses (/responses)</option>
           </select></label>
-          <label>决策端点 URL<input value={fields.system1Endpoint} onChange={field('system1Endpoint')} maxLength={1000} placeholder={fields.system1Protocol==='native'?'http://127.0.0.1:8000':'https://api.example.com/v1/chat/completions'}/></label>
+          <label>决策端点 URL<input value={fields.system1Endpoint} onChange={field('system1Endpoint')} maxLength={1000} placeholder={fields.system1Protocol==='native'?'http://127.0.0.1:8000/v1/systemone':fields.system1Protocol==='openai-responses'?'https://api.example.com/v1/responses':'https://api.example.com/v1/chat/completions'}/></label>
           <div className="mc-setup-row">
-            <label>决策模型名<input value={fields.system1Model} onChange={field('system1Model')} maxLength={200} placeholder={fields.system1Protocol==='native'?'可选，例如 jev-latest':'例如 decision-model'}/></label>
+            <label>决策模型名<input value={fields.system1Model} onChange={field('system1Model')} maxLength={200} placeholder={fields.system1Protocol==='native'?'StartLux-Decision-v1.1-2B-Instant':'jev-latest'}/></label>
             <label>API Key 环境变量名<input value={fields.system1ApiKeyEnv} onChange={field('system1ApiKeyEnv')} maxLength={120} placeholder="可选，如 MC_DECIDER_KEY"/></label>
           </div>
           <small>仅读取本机环境变量中的密钥引用，密钥明文不会写入配置文件。</small>

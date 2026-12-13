@@ -46,8 +46,8 @@ if(Math.hypot(dx,dz)<0.65)break;await bot.look(Math.atan2(-dx,-dz),0);await bot.
       const adapter=new DeepSeekAdapter({options:()=>resolveAdapterOptions({baseURL:`http://127.0.0.1:${server.address().port}/anthropic`,thinking:'disabled',reasoningEffort:'off',maxTokens:4096}),
         resolveAuth:async()=>({headers:{'x-api-key':'offline-fixture'}}),resolveUserId:()=> 'fixture',prepareExtensions:async()=>({fields:{},accept:async()=>{}})});
       const scope={realm:'example.invalid:25565',account:'fixture',agent:'fixture'},book=new GameMemoryBook(join(dir,'game-memory'));
-      const config={name:'fixture',provider:'deepseek',model:'deepseek-flash',reasoningEffort:'off',minecraft:{host:'example.invalid',port:25565,username:'fixture'},
-        harness2:{enabled:true,backend:'physics',seeds:[1,2],worker:JSON.parse(process.env.HARNESS2_TEST_WORKER),jobs:[{
+      const config={name:'fixture',provider:'main',model:'foreground',reasoningEffort:'off',minecraft:{host:'example.invalid',port:25565,username:'fixture'},
+        harness2:{enabled:true,model:{provider:'deepseek',model:'deepseek-flash',reasoningEffort:'off'},backend:'physics',seeds:[1,2],worker:JSON.parse(process.env.HARNESS2_TEST_WORKER),jobs:[{
           id:'packed-walk',methodId:'packed-walk',task:'Reach mc.state().target using observed snapshot.position. Await bot.look, setControlState, waitForTicks and clearControlStates; release keys. Flat supported Java 1.21.1.',
           baseline:{code:'return (await mc.state()).snapshot.position;',params:{},guidance:'Only read; wiring-check baseline.'},train:'walk-1',holdout:['walk-2'],mode:'parallel',k:1,
           budget:{modelCalls:6,trials:6,wallMs:180000,trialMs:10000,contextBytes:300000}}]}};

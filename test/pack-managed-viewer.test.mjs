@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
@@ -24,14 +25,19 @@ async function put(root, path, content) {
 async function putViewer(root) {
   await put(root, 'dist/build.json', JSON.stringify(included));
   for (const name of REQUIRED_CLIENT_CONSOLE_FILES) await put(root, `${consolePath}/${name}`, `/* ${name} */`);
-  for (const name of ['viewer-client.json', 'public/asset-source.json']) {
-    await put(root, `${viewerPath}/${name}`, JSON.stringify({ minecraftVersion: '1.21.1' }));
+  const hash = name => createHash('sha256').update('test-' + name).digest('hex');
+  for (const version of ['1.21.1', '1.21.11']) {
+    const view = viewerPath + (version === '1.21.1' ? '' : '/versions/' + version);
+    for (const name of ['viewer-client.json', 'public/asset-source.json']) {
+      await put(root, view + '/' + name, JSON.stringify({ minecraftVersion: version,
+        browserBundleSha256: hash('dist/modern-viewer.js'), mesherSha256: hash('public/mesher.js') }));
   }
   for (const name of [
     'dist/modern-viewer.js', 'public/mesher.js', 'public/mesherWasm.js', 'public/threeWorker.js',
     'public/blocksStates/1.21.1.json', 'public/textures/1.21.1.png',
     'render-assets/blockStatesModels.json', 'render-assets/blocksAtlases.json', 'render-assets/itemsAtlases.json',
-  ]) await put(root, `${viewerPath}/${name}`, `test-${name}`);
+  ]) await put(root, view + '/' + name.replace('1.21.1', version), 'test-' + name);
+  }
 }
 
 test('assertCoreIncludesViewer rejects engine-only or incomplete cores and accepts viewer builds', async () => {
@@ -65,6 +71,9 @@ test('assertCoreIncludesViewer rejects engine-only or incomplete cores and accep
     await unlink(join(root, viewerPath, 'public/textures/1.21.1.png'));
     await assert.rejects(() => assertCoreIncludesViewer(root, 'missing-texture-atlas'), /CORE_VIEWER_MISSING.*public\/textures\/1\.21\.1\.png/);
     await putViewer(root);
+    await put(root, viewerPath + '/versions/1.21.11/public/mesher.js', 'tampered');
+    await assert.rejects(() => assertCoreIncludesViewer(root), /CORE_VIEWER_DIGEST/);
+    await putViewer(root);
     const verified = await assertCoreIncludesViewer(root, 'valid-viewer-core');
     assert.deepEqual(verified, {
       viewerIncluded: true,
@@ -89,7 +98,7 @@ test('verify-installed-core preserves ordinary installs and rejects half-present
       layout: 'prepared', viewerIncluded: true,
     };
     const metadata = JSON.stringify({
-      name: 'agent-mc-world', version: MANAGED_CORE_VERSION, dependencies: { zod: '4.6.6' },
+      name: 'agent-mc-world', version: MANAGED_CORE_VERSION, exports: { './package.json':'./package.json' }, dependencies: { zod: '4.6.6' },
     });
     await put(plugin, 'package.json', JSON.stringify({ dependencies: { 'agent-mc-world': MANAGED_CORE_VERSION } }));
     await put(defaultCore, 'package.json', metadata);
@@ -117,6 +126,8 @@ test('verify-installed-core preserves ordinary installs and rejects half-present
     await saveZod('4.6.6');
     await assert.rejects(verify('--require-managed-core'), /Installed Zod ESM entry is missing/);
     await put(plugin, 'node_modules/zod/index.js', 'export {};');
+    await put(plugin, 'node_modules/vec3/index.js', '');
+    await put(plugin, 'node_modules/vec3/package.json', JSON.stringify({ version:'0.2.0' }));
     const verified = JSON.parse((await verify('--require-managed-core')).stdout);
     assert.equal(verified.managedCoreVersion, MANAGED_CORE_VERSION);
     assert.equal(verified.viewerIncluded, true);

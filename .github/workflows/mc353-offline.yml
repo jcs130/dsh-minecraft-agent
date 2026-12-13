@@ -1,0 +1,30 @@
+name: MC SDK and upstream Harness2
+on:
+  push:
+    branches: [upgrade/mc-preview-353-harness2]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --ignore-scripts --no-fund --no-audit
+      - run: npm run build
+      - name: Check the pinned Linux worker and both SDK adapters without provider keys
+        run: |
+          worker=$(node -p "require('agent-mc-world/decisions').harness2WorkerPath()")
+          python -m pip install -r "$(dirname "$worker")/requirements.txt"
+          python "$worker" --check
+          export HARNESS2_TEST_WORKER=$(python -c 'import json,sys,tempfile; print(json.dumps(dict(command=sys.executable,workspace=tempfile.mkdtemp())))')
+          node --test test/harness2-packed.test.mjs test/harness-recovery.test.mjs

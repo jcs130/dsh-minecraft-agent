@@ -1,10 +1,10 @@
 # DSH Minecraft Agent
 
-**rc.35 托管预发行版**随附 Minecraft 核心 `preview.224`，直连和托管均包含网页控制台与 3D 查看器。[下载和快速安装](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.35) · [安装包 SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.35/jcs130-dsh-minecraft-agent-0.3.0-rc.35.tgz.sha256)
+**rc.36 构建候选**使用 0.5.7-rc.160-preview.353。源码、直连和托管归档统一使用 GitHub Releases 上的核心。参见[安装与验包](docs/managed-minecraft.md)和[独立模型及 Harness² 配置](docs/harness2.md)。
 
 **角色卡（rc.31 起）**：人设、皮肤和长期记忆存成独立角色卡，与服务器账号分开保存；升级插件、重置会话或换服务器时选同一张卡即可延续同一个角色。支持导入导出及 SillyTavern V1/V2/V3 角色卡。[角色卡说明](docs/character-cards.md)
 
-**本批发行 rc.26**：统一消费核心 `0.5.7-rc.153` 与可选千灯纪包 `0.5.0-rc.49`，打包已合入主干的原生回执、任务恢复、历史读取取消，以及旅途中的缺粮观察和决策信号。人格、模型、个人记忆和持续目标继续由 DSH 持有；发行不启动或重载现役角色。下方旧候选及 rc.24 验收是历史记录；本次分发状态见[发布记录](docs/registry-release.md)。
+**历史发行 rc.26**：统一消费核心 `0.5.7-rc.153` 与可选千灯纪包 `0.5.0-rc.49`，打包已合入主干的原生回执、任务恢复、历史读取取消，以及旅途中的缺粮观察和决策信号。人格、模型、个人记忆和持续目标继续由 DSH 持有；发行不启动或重载现役角色。下方旧候选及 rc.24 验收是历史记录；本次分发状态见[发布记录](docs/registry-release.md)。
 
 **2026-11-01 本地候选更新**：共享核心补齐长途移动中的缺粮观察与有实际位移的旅途决策机会；单独的普通聊天可以在赶路时发出。食物仍通过原执行器安全插入并续程，宿主不复制另一套自动进食或运动循环。候选未发布到 npm。
 

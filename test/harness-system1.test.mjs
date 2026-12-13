@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import {
   listDshModels,
-  buildDecisionPrompt,
-  parseDecisionAnswers,
+  createSystem1CombatLoop,
   createCustomDecisionPort,
   createSystem1Port,
 } from '../src/harness-system1.mjs';
@@ -45,22 +44,17 @@ test('listDshModels enumerates healthy providers for System 2 selection and isol
   ]);
 });
 
-test('buildDecisionPrompt and parseDecisionAnswers normalize compact confidence and reject malformed answers', () => {
-  const { system, user } = buildDecisionPrompt(sampleInput);
-  assert.match(system, /System 1 fast selector/);
-  assert.equal(JSON.parse(user).questions.route.options.north, 'Open plains toward shelter');
-
-  const parsed = parseDecisionAnswers('```json\n{"answers":{"route":{"choice":"north","confidence":0.8}}}\n```', sampleInput.questions);
-  assert.equal(parsed.route.type, 'choice');
-  assert.equal(parsed.route.choice, 'north');
-  assert.equal(parsed.route.confidence, 0.8);
-  assert.equal(parsed.route.probabilitySource, 'compact-confidence');
-  assert.ok(Math.abs(parsed.route.probabilities.north - 0.8) < 1e-6);
-  assert.ok(Math.abs(parsed.route.probabilities.cave - 0.1) < 1e-6);
-
-  assert.throws(() => parseDecisionAnswers('not json', sampleInput.questions), /JSON/);
-  assert.throws(() => parseDecisionAnswers('{"answers":{"route":{"choice":"invalid","confidence":0.9}}}', sampleInput.questions), /Invalid/);
-  assert.throws(() => parseDecisionAnswers('{"answers":{"route":{"choice":"north","confidence":0.1}}}', sampleInput.questions), /Invalid/);
+test('System 1 refuses generic models, missing SDK and protocol mismatches', () => {
+  const settings={endpoint:'https://example.org/v1/systemone',model:'StartLux-Decision-v1.1-2B-Instant'};
+  for(const model of ['gpt-4.1-mini','deepseek-chat','',undefined])
+    assert.throws(()=>createCustomDecisionPort({settings:{...settings,model}}), /dedicated/);
+  assert.throws(()=>createCustomDecisionPort({settings,coreDecisions:{}}),/createDecisionPort/);
+  assert.throws(()=>createCustomDecisionPort({settings:{...settings,endpoint:'https://example.org'}}),/systemone/);
+  const config={system1:{...settings,mode:'custom'}};
+  const decisions=createSystem1Port({config});
+  const loop=createSystem1CombatLoop({config,decisions,runtime:{hostTactics(){}},
+    coreDecisions:{HostCombatDriver:class {constructor(get){Object.assign(this,get().hostDecisions.combat)}}}});
+  assert.equal(loop.mode,'shadow');assert.equal(loop.timeoutMs,2000);
 });
 
 test('createCustomDecisionPort supports native Jev-style, OpenAI Chat, and OpenAI Responses endpoints', async () => {
@@ -71,7 +65,7 @@ test('createCustomDecisionPort supports native Jev-style, OpenAI Chat, and OpenA
     for await (const c of req) chunks.push(c);
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     seen.push({ url: req.url, auth: req.headers.authorization, body });
-    if (req.url === '/native/decide') {
+    if (req.url === '/v1/systemone') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({
         model: 'jev-latest',
@@ -111,15 +105,15 @@ test('createCustomDecisionPort supports native Jev-style, OpenAI Chat, and OpenA
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const portNum = server.address().port;
   try {
-    const { createHttpDecisionPort } = await import('agent-mc-world/decisions');
+    const { createDecisionPort } = await import('agent-mc-world/decisions');
     const nativePort = createCustomDecisionPort({
       settings: {
         protocol: 'native',
-        endpoint: `http://127.0.0.1:${portNum}/native/decide`,
+        endpoint: `http://127.0.0.1:${portNum}/v1/systemone`,
         model: 'jev-latest',
         timeoutMs: 1200,
       },
-      coreDecisions: { createHttpDecisionPort },
+      coreDecisions: { createDecisionPort },
       metrics: { report: e => reported.push(e) },
     });
     const nativeRes = await nativePort.request(sampleInput);
@@ -129,7 +123,7 @@ test('createCustomDecisionPort supports native Jev-style, OpenAI Chat, and OpenA
       settings: {
         protocol: 'openai-chat',
         endpoint: `http://127.0.0.1:${portNum}/v1/chat/completions`,
-        model: 'gpt-4o-mini',
+        model: 'jev-latest',
         apiKeyEnv: 'TEST_SYS1_KEY',
         timeoutMs: 1200,
       },
@@ -145,7 +139,7 @@ test('createCustomDecisionPort supports native Jev-style, OpenAI Chat, and OpenA
       settings: {
         protocol: 'openai-responses',
         endpoint: `http://127.0.0.1:${portNum}/v1/responses`,
-        model: 'gpt-4.1-mini',
+        model: 'jev-latest',
         timeoutMs: 1200,
       },
     });
@@ -154,7 +148,7 @@ test('createCustomDecisionPort supports native Jev-style, OpenAI Chat, and OpenA
 
     assert.throws(() => createCustomDecisionPort({
       settings: { protocol: 'native', endpoint: 'ftp://invalid.test/decide' },
-      coreDecisions: { createHttpDecisionPort },
+      coreDecisions: { createDecisionPort },
     }), /Invalid System 1 endpoint URL/);
   } finally {
     server.closeAllConnections?.();

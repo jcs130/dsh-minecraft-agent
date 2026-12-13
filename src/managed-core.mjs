@@ -2,12 +2,16 @@ import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import { lstat, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { prepareDshNativeStreams } from './dsh-native-streams.mjs';
 
-export const MANAGED_CORE_VERSION = '0.5.7-rc.160-preview.224';
-export const MANAGED_CORE_SOURCE_SHA256 = 'f8079f17d0bb675b95bee2f08c404339f86a050fa4a90b2a97dd1cc44bae5f5c';
+export const MANAGED_CORE_VERSION = '0.5.7-rc.160-preview.353';
+export const MANAGED_CORE_SOURCE_SHA256 = '6edbc8649150eced4c103dc7ac73f5ab2a17be6d2593260fd6eccea1d79d613d';
+export const SERVER_PACK_VERSION = '0.5.0-rc.50-preview.110';
+export const SERVER_PACK_SOURCE_SHA256 = '9d66bb46cbe59f8965a0a1b243bfebc0eecbd03e5bcef4f848c41438aaa34482';
+export const CORE_URL = 'https://github.com/jcs130/minecraft-ai-friend/releases/download/agent-mc-world-v0.5.7-rc.160-preview.353/agent-mc-world-0.5.7-rc.160-preview.353.tgz';
+export const SERVER_PACK_URL = 'https://github.com/jcs130/cortico-world-qiandengji/releases/download/cortico-world-mc-task-agent-v0.1.0-rc.149/agent-mc-qiandengji-0.5.0-rc.50-preview.110.tgz';
 export const REQUIRED_CLIENT_CONSOLE_FILES = ['index.html', 'console.css', 'console.js', 'metrics.html', 'metrics.css', 'metrics.js'];
 const REQUIRED_VIEWER_FILES = [
   'viewer-client.json', 'dist/modern-viewer.js', 'public/asset-source.json',
@@ -56,25 +60,22 @@ export async function assertCoreIncludesViewer(coreDir, label = 'agent-mc-world'
   for (const name of REQUIRED_CLIENT_CONSOLE_FILES) {
     await requireAsset(`client-console/${name}`);
   }
-  for (const name of REQUIRED_VIEWER_FILES) {
-    await requireAsset(`viewer/${name}`);
+  for (const version of ['1.21.1', '1.21.11']) {
+    const base = version === '1.21.1' ? 'viewer' : 'viewer/versions/' + version;
+    for (const name of REQUIRED_VIEWER_FILES) await requireAsset(base + '/' + name);
+    const dir = join(coreDir, 'dist/runtime/dist', base);
+    const read = async name => JSON.parse(await readFile(join(dir, name), 'utf8'));
+    const client = await read('viewer-client.json');
+    const materials = await read('public/asset-source.json');
+    if (client.minecraftVersion !== version || materials.minecraftVersion !== version)
+      throw Error('CORE_VIEWER_MISSING (' + label + '): viewer and material versions must match.');
+    await requireAsset(base + '/public/blocksStates/' + version + '.json');
+    await requireAsset(base + '/public/textures/' + version + '.png');
+    for (const [file, expected] of [['dist/modern-viewer.js', client.browserBundleSha256], ['public/mesher.js', client.mesherSha256]]) {
+      if (await hashManagedCoreArchive(join(dir, file)) !== expected)
+        throw Error('CORE_VIEWER_DIGEST (' + label + '): ' + base + '/' + file + ' SHA-256 mismatch.');
+    }
   }
-  const viewerDir = join(coreDir, 'dist/runtime/dist/viewer');
-  let version;
-  let materialVersion;
-  try {
-    const client = JSON.parse(await readFile(join(viewerDir, 'viewer-client.json'), 'utf8'));
-    const materials = JSON.parse(await readFile(join(viewerDir, 'public/asset-source.json'), 'utf8'));
-    version = client?.minecraftVersion;
-    materialVersion = materials?.minecraftVersion;
-  } catch {
-    throw Error(`CORE_VIEWER_MISSING (${label}): invalid viewer-client.json or public/asset-source.json.`);
-  }
-  if (typeof version !== 'string' || !/^\d+(?:\.\d+)+$/.test(version) || version !== materialVersion) {
-    throw Error(`CORE_VIEWER_MISSING (${label}): viewer and material versions must match.`);
-  }
-  await requireAsset(`viewer/public/blocksStates/${version}.json`);
-  await requireAsset(`viewer/public/textures/${version}.png`);
   return {
     viewerIncluded: true,
     viewerCommit: build.viewer.commit ?? null,
@@ -87,7 +88,7 @@ async function readManifest() {
   const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
   if (manifest.schema !== 1 || manifest.version !== MANAGED_CORE_VERSION
       || manifest.sourceSHA256 !== MANAGED_CORE_SOURCE_SHA256
-      || manifest.layout !== 'prepared') {
+      || manifest.layout !== 'prepared' || manifest.viewerIncluded !== true) {
     throw Error('托管核心归档的清单无效。请重新安装插件归档。');
   }
 }
@@ -102,21 +103,23 @@ export function loadManagedMinecraftCore() {
       throw Error('托管核心版本与插件清单不一致。请重新安装插件归档。');
     }
     const requireCore = createRequire(metadataPath);
-    for (const name of ['minecraft-data', 'mineflayer']) {
-      if (requireCore(name + '/package.json').version !== metadata.dependencies[name]) {
+    for (const name of ['minecraft-data', 'mineflayer', 'zod', 'vec3']) {
+      const manifest = name === 'vec3' ? join(dirname(requireCore.resolve(name)), 'package.json') : name + '/package.json';
+      if (requireCore(manifest).version !== metadata.dependencies[name]) {
         throw Error('托管核心依赖与插件清单不一致。请重新安装插件归档。');
       }
     }
     prepareDshNativeStreams(requireCore);
-    const [client, mcp] = await Promise.all([
-      import(pathToFileURL(join(embeddedCore, 'dist/runtime/src/client/index.js')).href),
-      import(pathToFileURL(join(embeddedCore, 'dist/runtime/src/mcp/server.js')).href),
-    ]);
+    await assertCoreIncludesViewer(embeddedCore);
+    // Resolve the embedded package's own exports, including for ESM-only hosts.
+    const [client, mcp, decisions, learning] = await Promise.all(
+      ['client', 'mcp', 'decisions', 'learning'].map(key =>
+        import(pathToFileURL(requireCore.resolve('agent-mc-world/' + key)).href)));
     if (!client.MINECRAFT_TASK_AGENT_TOOL?.parameters?.properties?.action?.enum?.includes('wait')
       || typeof client.MinecraftAgentClient !== 'function' || typeof mcp.createMinecraftMcpServer !== 'function') {
       throw Error('托管核心版本缺少任务和等待能力。请重新安装插件归档。');
     }
-    return { client, mcp, version: MANAGED_CORE_VERSION };
+    return { client, mcp, decisions, learning, version: MANAGED_CORE_VERSION };
   });
   loading.catch(() => { loading = undefined; });
   return loading;

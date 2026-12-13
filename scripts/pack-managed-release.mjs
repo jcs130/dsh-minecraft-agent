@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extract } from 'tar';
-import { assertCoreIncludesViewer, hashManagedCoreArchive, MANAGED_CORE_SOURCE_SHA256, MANAGED_CORE_VERSION } from '../src/managed-core.mjs';
+import { CORE_URL, SERVER_PACK_URL, SERVER_PACK_VERSION, SERVER_PACK_SOURCE_SHA256, assertCoreIncludesViewer, hashManagedCoreArchive, MANAGED_CORE_SOURCE_SHA256, MANAGED_CORE_VERSION } from '../src/managed-core.mjs';
 
 const [coreArg, outputArg, defaultCoreArg] = process.argv.slice(2);
 const npmCli = process.env.npm_execpath;
@@ -14,12 +14,27 @@ if (!coreArg || !outputArg || (process.argv.length !== 4 && process.argv.length 
   throw Error('Usage: npm run pack:managed -- <accepted agent-mc-world.tgz> <output directory> [default agent-mc-world.tgz]');
 }
 const coreArchive = resolve(coreArg);
-const defaultCoreArchive = defaultCoreArg ? resolve(defaultCoreArg) : null;
+const defaultCoreArchive = defaultCoreArg ? resolve(defaultCoreArg) : coreArchive;
 const output = resolve(outputArg);
 const repository = fileURLToPath(new URL('../', import.meta.url));
 const manifestVersion = 1;
 if (await hashManagedCoreArchive(coreArchive) !== MANAGED_CORE_SOURCE_SHA256) {
   throw Error('Core archive does not match the pinned managed-core release SHA-256.');
+}
+
+const lock = JSON.parse(await readFile(join(repository, 'package-lock.json'), 'utf8')).packages;
+async function checkIntegrity(name, archive, entry) {
+  const hash = createHash('sha512');
+  for await (const chunk of createReadStream(archive)) hash.update(chunk);
+  if ('sha512-' + hash.digest('base64') !== entry.integrity) throw Error(name + ' archive failed lockfile integrity.');
+}
+const pinned = lock['node_modules/agent-mc-world'];
+if (pinned?.version !== MANAGED_CORE_VERSION || pinned.resolved !== CORE_URL)
+  throw Error('Core lock does not match release URL and version.');
+for (const archive of new Set([coreArchive, defaultCoreArchive])) {
+  if (archive !== coreArchive && await hashManagedCoreArchive(archive) !== MANAGED_CORE_SOURCE_SHA256)
+    throw Error('Default core archive failed SHA-256.');
+  await checkIntegrity('agent-mc-world', archive, pinned);
 }
 
 function mergeCoreDependencies(metadata, dependencies) {
@@ -44,9 +59,9 @@ async function bundleLockedDependency(metadata, plugin, staging, name, version, 
     throw Error(`Cannot bundle ${name}: the exact version, archive and integrity must be locked.`);
   }
   const archive = pack(repository, staging, entry.resolved);
-  const hash = createHash('sha512');
-  for await (const chunk of createReadStream(archive)) hash.update(chunk);
-  if (`sha512-${hash.digest('base64')}` !== entry.integrity) throw Error(`${name} archive failed lockfile integrity.`);
+  await checkIntegrity(name, archive, entry);
+  if (name === 'agent-mc-qiandengji' && await hashManagedCoreArchive(archive) !== SERVER_PACK_SOURCE_SHA256)
+    throw Error('Server pack failed SHA-256.');
 
   const target = join(plugin, 'node_modules', name);
   await mkdir(target, { recursive: true });
@@ -75,31 +90,32 @@ try {
   const pluginManifest = join(plugin, 'package.json');
   const metadata = JSON.parse(await readFile(pluginManifest, 'utf8'));
   mergeCoreDependencies(metadata, core.dependencies);
-  let defaultCoreVersion = metadata.dependencies['agent-mc-world'];
+  if (metadata.dependencies['agent-mc-world'] !== CORE_URL ||
+      metadata.optionalDependencies?.['agent-mc-qiandengji'] !== SERVER_PACK_URL ||
+      lock['node_modules/agent-mc-qiandengji']?.resolved !== SERVER_PACK_URL)
+    throw Error('Unexpected release source URL.');
+  let defaultCoreVersion;
   let serverPackVersion = null;
-  if (defaultCoreArchive) {
+  {
     const bundledCore = join(plugin, 'node_modules/agent-mc-world');
     await mkdir(bundledCore, { recursive: true });
     await extract({ file: defaultCoreArchive, cwd: bundledCore, strip: 1, strict: true });
     const defaultCore = JSON.parse(await readFile(join(bundledCore, 'package.json'), 'utf8'));
-    if (defaultCore.name !== 'agent-mc-world') throw Error('Default core archive has the wrong package identity.');
+    if (defaultCore.name !== 'agent-mc-world' || defaultCore.version !== MANAGED_CORE_VERSION) throw Error('Default core archive has the wrong package identity.');
     await assertCoreIncludesViewer(bundledCore, 'node_modules/agent-mc-world');
     mergeCoreDependencies(metadata, defaultCore.dependencies);
     metadata.dependencies['agent-mc-world'] = defaultCore.version;
     metadata.bundledDependencies = Array.from(new Set([...(metadata.bundledDependencies ?? []), 'agent-mc-world']));
     defaultCoreVersion = defaultCore.version;
-    const lock = JSON.parse(await readFile(join(repository, 'package-lock.json'), 'utf8')).packages;
     // The optional pack must resolve the bundled core beside it. A host may
     // also already have a different Zod, which then cannot satisfy this core.
-    serverPackVersion = metadata.optionalDependencies?.['agent-mc-qiandengji'] ?? null;
-    if (serverPackVersion) {
-      await bundleLockedDependency(metadata, plugin, staging, 'agent-mc-qiandengji', serverPackVersion,
-        [lock?.['node_modules/agent-mc-qiandengji']]);
-    }
-    const zodVersion = metadata.dependencies.zod;
-    if (zodVersion) {
-      await bundleLockedDependency(metadata, plugin, staging, 'zod', zodVersion,
-        [lock?.['node_modules/agent-mc-world/node_modules/zod'], lock?.['node_modules/zod']]);
+    serverPackVersion = SERVER_PACK_VERSION;
+    metadata.optionalDependencies['agent-mc-qiandengji'] = serverPackVersion;
+    await bundleLockedDependency(metadata, plugin, staging, 'agent-mc-qiandengji', serverPackVersion,
+      [lock['node_modules/agent-mc-qiandengji']]);
+    for (const name of ['zod', 'vec3']) {
+      await bundleLockedDependency(metadata, plugin, staging, name, core.dependencies[name],
+        [lock['node_modules/agent-mc-world/node_modules/' + name], lock['node_modules/' + name]]);
     }
   }
   await writeFile(pluginManifest, JSON.stringify(metadata, null, 2) + '\n');

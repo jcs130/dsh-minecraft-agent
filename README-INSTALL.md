@@ -1,12 +1,8 @@
 # 安装 DSH Minecraft Agent
 
-## 从 GitHub 安装 rc.35 一体版
+## 从 GitHub 源码构建 rc.36
 
-rc.35 随附 Core `preview.224`、网页控制台与 3D 查看器，可用于直连与托管任务。Desktop 用户可把下方的 GitHub 安装地址粘贴到「插件 → 添加插件」。 [安装包 SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.35/jcs130-dsh-minecraft-agent-0.3.0-rc.35.tgz.sha256) · [托管任务使用说明](docs/managed-minecraft.md)
-
-```sh
-dsh plugin --profile web add "https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.35/jcs130-dsh-minecraft-agent-0.3.0-rc.35.tgz"
-```
+[按打包说明](docs/managed-minecraft.md)用 Node.js 24 构建，核验 SHA-256 后安装到新的 DSH profile。候选包同时内嵌 preview.353 的直连和托管核心。普通源码安装运行 npm ci 和 npm run build，使用同一版本的直连 SDK。不要把旧版 npm 安装命令用于本候选。
 
 ## 从 npm 安装旧版直连插件
 

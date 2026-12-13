@@ -457,7 +457,7 @@ test('reconfiguration serializes async teardown before restart, surfaces SESSION
   for (let i = 0; i < 40 && !releaseDispose; i++) await new Promise(r => setTimeout(r, 5));
   releaseDispose();
   await stopping;
-  await f.setup.configure({ ...input, mainModelProvider: '', mainModelId: '', system1Mode: 'custom', system1Protocol: 'native', system1Endpoint: 'http://127.0.0.1:8000', system1Model: 'jev-latest', system1ApiKeyEnv: 'MC_DECIDER_KEY', system1TimeoutMs: 1200 });
+  await f.setup.configure({ ...input, mainModelProvider: '', mainModelId: '', system1Mode: 'custom', system1Protocol: 'native', system1Endpoint: 'http://127.0.0.1:8000/v1/systemone', system1Model: 'jev-latest', system1ApiKeyEnv: 'MC_DECIDER_KEY', system1TimeoutMs: 1200 });
   await settled(f.setup);
   const idxDisposeDone = order.indexOf('dispose:done');
   const idxSecondLaunch = order.indexOf('launch:existing-dsh/existing-model:sys1=custom:native');

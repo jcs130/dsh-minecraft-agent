@@ -25,15 +25,25 @@ test('cordis patch rows point at the scoped module while row ids stay stable', (
   assert.match(patch, /id: mc-harness\s+name: '@jcs130\/dsh-minecraft-agent\/lib\/plugins\/mc-harness\.mjs'/);
 });
 
-test('registry candidate has no URL/file/Git subdependencies and pins the exact verified core bytes', () => {
+test('only the two verified GitHub releases can be non-registry dependencies', () => {
   const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
   const sources = JSON.parse(readFileSync(new URL('../candidate-sources.json', import.meta.url), 'utf8'));
   for (const [path, entry] of Object.entries(lock.packages)) {
     if (!entry.resolved) continue;
+    if (path === 'node_modules/agent-mc-world' || path === 'node_modules/agent-mc-qiandengji') {
+      const name=path.split('/')[1], asset=sources.candidates.find(c=>c.role===(name==='agent-mc-world'?'core':'server-pack'));
+      assert.equal(entry.resolved,asset.url);
+      assert.equal(entry.resolved,pkg.dependencies[name]??pkg.optionalDependencies[name]);
+      assert.equal(entry.version,asset.version);
+      assert.equal(entry.integrity,asset.integrity);
+      assert.match(entry.integrity,/^sha512-/);
+      assert.equal(require(name==='agent-mc-world'?'agent-mc-world/package.json':'../node_modules/agent-mc-qiandengji/package.json').version,entry.version);
+      continue;
+    }
     assert.ok(entry.resolved.startsWith('https://registry.npmjs.org/'), `${path}: ${entry.resolved}`);
   }
   const candidate=sources.candidates.find(c=>c.role==='core'),core=lock.packages['node_modules/agent-mc-world'];
-  assert.equal(core.version,candidate.version);assert.equal(core.version,pkg.dependencies['agent-mc-world']);
+  assert.equal(core.version,candidate.version);assert.equal(core.version,'0.5.7-rc.160-preview.353');
   assert.equal(core.integrity,candidate.integrity);assert.match(candidate.commit,/^[a-f0-9]{40}$/);
   assert.match(candidate.sha256,/^[a-f0-9]{64}$/);
 });

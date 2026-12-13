@@ -1,6 +1,6 @@
 {
   "name": "@jcs130/dsh-minecraft-agent",
-  "version": "0.3.0-rc.35",
+  "version": "0.3.0-rc.36",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jcs130/dsh-minecraft-agent.git"
@@ -88,6 +88,7 @@
     "lib/plugins/harness-plan-review.mjs",
     "lib/plugins/harness-decision-review.mjs",
     "lib/plugins/harness-practice.mjs",
+    "lib/plugins/harness-recovery.mjs",
     "lib/plugins/self-improvement-plugin.mjs",
     "skills/minecraft-self-improvement",
     "docs/self-improvement.md",
@@ -163,8 +164,10 @@
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
-    "agent-mc-world": "0.5.7-rc.153",
-    "readable-stream": "4.8.0"
+    "agent-mc-world": "https://github.com/jcs130/minecraft-ai-friend/releases/download/agent-mc-world-v0.5.7-rc.160-preview.353/agent-mc-world-0.5.7-rc.160-preview.353.tgz",
+    "readable-stream": "4.8.0",
+    "zod": "4.6.6",
+    "vec3": "0.2.0"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3",
@@ -194,7 +197,7 @@
     "tar": "8.0.4"
   },
   "optionalDependencies": {
-    "agent-mc-qiandengji": "0.5.0-rc.49"
+    "agent-mc-qiandengji": "https://github.com/jcs130/cortico-world-qiandengji/releases/download/cortico-world-mc-task-agent-v0.1.0-rc.149/agent-mc-qiandengji-0.5.0-rc.50-preview.110.tgz"
   },
   "engines": {
     "node": ">=24",

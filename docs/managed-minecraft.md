@@ -2,11 +2,11 @@
 
 ## 从插件直接启用
 
-在 Windows Desktop 的「插件 → 添加插件」中粘贴下方命令里的 HTTPS 安装地址，安装后点「立即启用」。下载失败时可手动下载，再输入 `file:` 加归档的完整路径，例如 `file:D:/Downloads/jcs130-dsh-minecraft-agent-0.3.0-rc.35.tgz`。 [下载 rc.35 一体安装包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.35/jcs130-dsh-minecraft-agent-0.3.0-rc.35.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.35/jcs130-dsh-minecraft-agent-0.3.0-rc.35.tgz.sha256)
+本分支的 0.3.0-rc.36 是构建候选。先按下方步骤打包。Desktop「插件 → 添加插件」可输入本次构建的 file: 绝对路径。CLI 使用独立测试 profile，在源码目录运行以下 PowerShell 命令。
 
-```powershell
-dsh plugin --profile web add "https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.35/jcs130-dsh-minecraft-agent-0.3.0-rc.35.tgz"
-```
+    $bundle = (Resolve-Path ./out/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz).Path
+    Get-FileHash -Algorithm SHA256 $bundle
+    dsh plugin --profile mc353 add "file:$bundle"
 
 在 DSH 的「Minecraft → 连接」填写服务器和账号，勾选「启用托管任务」，再点「保存并连接游戏」。已有角色先用「停止并配置」打开同一份设置。安装时由 DSH 获取常规公开依赖。
 
@@ -16,16 +16,21 @@ dsh plugin --profile web add "https://github.com/jcs130/dsh-minecraft-agent/rele
 
 普通源码安装保留原有直调入口，连接页会显示该安装是否包含托管核心。当前一体包内置固定的核心构建，适用于通用 Java 连接。使用专属服务器包的高级配置应选择对应的托管端点。
 
-维护者可用 Node.js 24 构建同类归档。准备 SHA-256 为 `f8079f17d0bb675b95bee2f08c404339f86a050fa4a90b2a97dd1cc44bae5f5c` 的 `agent-mc-world-0.5.7-rc.160-preview.224.tgz`。托管与直连使用同一份核心成品。 [Core preview.224 发布页](https://github.com/jcs130/minecraft-ai-friend/releases/tag/agent-mc-world-v0.5.7-rc.160-preview.224)
+维护者可用 Node.js 24 构建同类归档。准备 SHA-256 为 `6edbc8649150eced4c103dc7ac73f5ab2a17be6d2593260fd6eccea1d79d613d` 的 `agent-mc-world-0.5.7-rc.160-preview.353.tgz`。托管与直连使用同一份核心成品。 [Core preview.353 发布页](https://github.com/jcs130/minecraft-ai-friend/releases/tag/agent-mc-world-v0.5.7-rc.160-preview.353)
 
-> **必须包含网页控制台与 3D 查看器资产**：传入的 `agent-mc-world-*.tgz` 必须先通过 `node scripts/prepare-viewer.mjs <mc-visual-console-java-1.21.1-fa702804-compatible.tgz>` 与 `npm run build:release`（禁止使用 `build:engine` / `--without-viewer`）。`pack:managed` 会校验 `dist/build.json` 中的 `viewer.included`、非空的控制台和查看器文件，以及查看器与材质的 Minecraft 版本。
+以下命令在新的源码目录中执行。归档来自固定的 GitHub Release。两份输入都核对 SHA-256 和锁文件 SHA-512。省略第三个参数时复用第一份。两份解包目录都检查控制台文件、1.21.1 和 1.21.11 的浏览器与 mesher 摘要、版本和材质。
 
-```powershell
-npm ci
-npm run pack:managed -- D:/build/agent-mc-world-0.5.7-rc.160-preview.224.tgz D:/build/output D:/build/agent-mc-world-0.5.7-rc.160-preview.224.tgz
-```
+    $file = 'agent-mc-world-0.5.7-rc.160-preview.353.tgz'
+    curl.exe -fL "https://github.com/jcs130/minecraft-ai-friend/releases/download/agent-mc-world-v0.5.7-rc.160-preview.353/$file" -o $file
+    if ((Get-FileHash $file).Hash -ne '6edbc8649150eced4c103dc7ac73f5ab2a17be6d2593260fd6eccea1d79d613d') { throw 'SHA-256 mismatch' }
+    npm ci
+    npm run build
+    npm test
+    npm run pack:managed -- "./$file" ./out "./$file"
 
-一体包也随附锁定的可选千灯纪包和核心使用的 Zod。随附的千灯纪包与直连模式共用同一份核心。使用千灯纪协议仍需在设置中选择对应服务器包。安装到独立的 DSH profile 后，从插件源码目录运行 `node scripts/verify-installed-core.mjs <DSH profile 绝对路径> --require-managed-core --require-server-pack`，核对核心、服务器包和两份可视化资源。
+源码安装使用锁定的 GitHub URL。一体包把依赖声明转为包内版本号，随附 Zod 4.6.6、vec3 0.2.0 和 agent-mc-qiandengji 0.5.0-rc.50-preview.110。仅显式配置 serverPack 为 qiandengji 才加载该服能力。普通 Java 档案使用 none。每个档案使用独立 dataDir。详见[模型和恢复配置](harness2.md)。
+
+随附的千灯纪包与直连模式共用同一份核心。使用千灯纪协议仍需在设置中选择对应服务器包。安装到独立的 DSH profile 后，从插件源码目录运行 `node scripts/verify-installed-core.mjs <DSH profile 绝对路径> --require-managed-core --require-server-pack`，核对核心、服务器包和两份可视化资源。
 
 ## 高级接入独立 MCP 端点
 

@@ -2,13 +2,42 @@
 
 `@jcs130/dsh-minecraft-agent/harness2` 直接消费核心的 Harness²、隔离执行、方法版本和记忆契约。模型通过 DSH 注册的 `ctx.llm.stream` 调用，沿用其 provider、鉴权、会话头、思考等级及最终 usage，不新增模型 HTTP 客户端。默认关闭，无启动任务、定时器、自动采用或权重训练。
 
-本次预览为适配器 rc.9 + 核心 rc.57；适配器使用固定 Git 标签 / GitHub 归档，核心使用固定 npm 版本，不要求本地 vendor 候选。发布与默认安装状态见[发布记录](registry-release.md)，源码、安装包、部署加载与线上验证分别记录。Desktop 安装及只读实验页见[指南](desktop.md)。
+## rc.36 的三个模型入口
 
-在私有 Agent 配置中显式添加 `harness2`，示例见 [harness2.json](../examples/harness/harness2.json)。`enabled:true` 后只注册 `mc_practice {jobId}`，由 Agent 显式执行已配置任务。安装和注册均不发起推理。jobId 去重且绑定完整配置；改变任务、模型、预算或原方法时使用新 ID，未决动作先查原账本。
+以下为私有 configFile 的局部示例。请使用各自已注册的 DSH 路由。主模型处理会话和托管目标，保持宿主注册的协议。系统一只处理闭集选择，经核心 createDecisionPort 请求专用 StartLux 或 Jev 模型。学习端单独使用 DSH 后台会话。切勿在配置、命令行或回执中写密钥。
+
+    {
+      "provider": "main-provider",
+      "model": "main-model",
+      "system1": {
+        "mode": "custom", "protocol": "native",
+        "endpoint": "http://127.0.0.1:8000/v1/systemone",
+        "model": "StartLux-Decision-v1.1-2B-Instant",
+        "timeoutMs": 2000, "combatMode": "shadow",
+        "apiKeyEnv": "MC_STARTLUX_KEY"
+      },
+      "harness2": {
+        "enabled": true, "autoRecovery": true, "adoptRecovery": false,
+        "model": { "provider": "lab-provider", "model": "optimizer-model", "maxTokens": 4096 },
+        "worker": { "command": "/opt/mc-lab/bin/python", "workspace": "/var/tmp/mc-lab" }
+      }
+    }
+
+没有系统一时设 mode 为 off。shadow 只观测。云端 Jev 需要独立的 HTTPS 地址和密钥引用。使用单独的配置文件运行 `node scripts/probe-system1.mjs <文件>`，该文件仅包含上例 system1 对象的内容。探测固定候选，不连接游戏。配置 apiKeyEnv 时先确认匿名请求被拒。模型目录不能代替验证。若服务明确提供兼容协议，可选择 openai-chat 或 openai-responses，插件不会自动切换。
+
+普通游戏无需 Python。练习环境使用 Linux Python 3.12，安装核心 bridges/harness2/requirements.txt 后，用同一解释器执行 worker.py --check。Windows 用 WSL 时将 worker.command 设为 wsl.exe，args 设为 ["-d","发行版","--exec","/opt/mc-lab/bin/python"]。script 必须指向 WSL 可读的本版 worker.py，workspace 使用 Linux 路径。明确设置 HARNESS2_TEST_WORKER 为该 worker 对象的 JSON 后可运行真实上游协议测试，测试的模型流是本地夹具。
+
+不设 jobs 时注册动态 mc_practice。先读 help，再用原方法 ID 和精确 revision 启动练习。指定 environment 为 resource-acquisition 可比较地面掉落与方块采集。按原作业 ID 读取 result、compare 或 cancel。stage 仅保存候选，保留原版本。
+
+自动恢复另需 autoRecovery 为 true。只使用当前连接的任务终态与实际世界证据。服务器、账号、角色和世界分开记账，切服或断开时关闭。核心在 15 分钟内遇到两次同类失败后异步优化取证顺序，每作用域每小时至多三次，每次至多六次模型调用、八次回放、150 秒。建议交给前台，没有自动身体操作。两次后续独立终态证实效果并且 adoptRecovery 为 true 时才能采纳。检查 practice/field 下对应作用域的 adopted、reused 和负面反馈后的 withdrawn 记录。practice/recovery-jobs 只保留离线实验记录。
+
+## 预设练习任务
+
+在私有 Agent 配置中显式添加 `harness2`，示例见 [harness2.json](../examples/harness/harness2.json)。`enabled:true` 并声明 jobs 后注册 `mc_practice {jobId}`，由 Agent 显式执行已配置任务。安装和注册均不发起推理。jobId 去重且绑定完整配置；改变任务、模型、预算或原方法时使用新 ID，未决动作先查原账本。
 
 内置 `backend:"physics"` 使用核心的 Java 1.21.1 平地碰撞练习；每个 job 指定 train fixture ID 与不同的 holdout ID。它可测试接线和受限方法改进，不代表在线 Minecraft 世界、战斗或真实游戏顺畅度。请把 baseline 换成要改进的真实方法；示例的只读 baseline 仅用于接线自检。
 
-`worker` 使用显式安装的 Linux Python/WSL及固定 Harness² 版本。`model` 可覆盖 DSH provider/model/reasoningEffort/maxTokens，未覆盖沿用 Agent 路由与思考选择。会话 ID 使用独立的 `harness2:<宿主会话>`，与正在游戏的会话分离。每次返回 JSON 方法产物，思考正文不保存；无完成帧、截断或错误时不自动补发推理。
+`worker` 使用显式安装的 Linux Python/WSL及固定 Harness² 版本。`model` 指定 DSH provider/model/reasoningEffort/maxTokens，必须单独提供 provider 和 model。思考等级与输出预算单独设置，默认输出预算为 4096。会话 ID 使用独立的 `harness2:<宿主会话>`，与正在游戏的会话分离。每次返回 JSON 方法产物，思考正文不保存；无完成帧、截断或错误时不自动补发推理。
 
 工具结果给出隔离比较、原版/候选复测结论、精确方法引用和证据 ID，不自动导入源世界或选择技能。方法与负例保存在 `dataDir/practice/methods`；任务及去重账本位于 `dataDir/practice/jobs`。游戏经验写回已有的、按服务器/账号/Agent 隔离的 `mc_memory`，不是新增个人记忆库。记忆失败时保留结果与 pending，不能为补记忆重跑动作。
 

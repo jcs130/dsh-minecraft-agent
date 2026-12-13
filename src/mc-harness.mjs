@@ -26,7 +26,7 @@ import {createQuickSetup,attachQuickSetup} from './quick-setup.mjs';
 import {composeMinecraftAgent,constrainMinecraftTools,minecraftPlanningGuidance} from './harness-composition.mjs';
 import {conversationDirectory} from './profile-settings.mjs';
 import { boundCharacterCard, MEMORY_KINDS } from './character-cards.mjs';
-import { loadManagedMinecraftCore, managedMinecraftCoreAvailable } from './managed-core.mjs';
+import { MANAGED_CORE_VERSION, loadManagedMinecraftCore, managedMinecraftCoreAvailable } from './managed-core.mjs';
 import { createManagedGoalDelivery, createManagedGoalOptions, isManagedTaskEvent } from './harness-managed-goals.mjs';
 import { listDshModels, createSystem1Port, createSystem1CombatLoop } from './harness-system1.mjs';
 import { createPluginUpdater } from './plugin-updater.mjs';
@@ -35,10 +35,11 @@ import { configuredWake, compactionForBudget, overflowFinish, selectTools, slimD
 prepareDshNativeStreams();
 const defaultCoreClient = await import('agent-mc-world/client');
 const defaultCoreMcp = await import('agent-mc-world/mcp');
-const defaultCoreDecisions = await import('agent-mc-world/decisions').catch(() => null);
+const defaultCoreDecisions = await import('agent-mc-world/decisions');
 
 const require = createRequire(import.meta.url);
 const { version: defaultCoreVersion } = require('agent-mc-world/package.json');
+if (defaultCoreVersion !== MANAGED_CORE_VERSION) throw Error('Installed Minecraft SDK differs from the adapter pin');
 const { version: adapterVersion } = require('@jcs130/dsh-minecraft-agent/package.json');
 
 export const name = 'mc-harness';
@@ -96,7 +97,8 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
     throw Error('托管任务适用于通用 Minecraft 连接。请关闭托管任务后使用专用服务器包。');
   const dataDir = resolve(config.dataDir);
   const core = config.managedGoals ? await loadManagedMinecraftCore()
-    : { client: defaultCoreClient, mcp: defaultCoreMcp, version: defaultCoreVersion };
+    : { client: defaultCoreClient, mcp: defaultCoreMcp, version: defaultCoreVersion,
+      decisions: defaultCoreDecisions, learning: await import('agent-mc-world/learning') };
   const { client: coreClient, version: coreVersion } = core;
   const { MinecraftAgentClient, MINECRAFT_CLIENT_DEFAULTS, serveClientConsole } = coreClient;
   const { createMinecraftMcpServer } = core.mcp;
@@ -139,7 +141,15 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
   const conversationDir=conversationDirectory(dataDir,config.sessionKey);mkdirSync(conversationDir,{recursive:true});
   const sessionFile = join(conversationDir, 'session-id.txt');
   const sessionId = existsSync(sessionFile) ? readFileSync(sessionFile, 'utf8').trim() : randomUUID();
-  const coreDecisions = defaultCoreDecisions;
+  const coreDecisions = core.decisions;
+  let recovery;
+  if (config.harness2?.enabled === true) {
+    const { practiceRoute } = await import('./harness2.mjs');
+    practiceRoute(config, sessionId);
+    const { createDshRecovery } = await import('./harness-recovery.mjs');
+    recovery = createDshRecovery({ config, sdk: core, dataDir, sessionId, llm: ctx.llm, runtime: () => runtime,
+      log, signal: lifetime.signal });
+  }
   const decisions = createSystem1Port({
     config,
     signal: lifetime.signal,
@@ -152,7 +162,8 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
   const runtimeOptions = { dataDir: join(dataDir, 'body'), timezone: config.timezone ?? 'Asia/Shanghai',
     agentName: config.name, log, modelFacts: { model: () => config.model,
       contextWindow: () => config.contextTokens, accepts: () => false },
-    ...(decisions ? { decisions } : {}) };
+    ...(recovery ? { eventObservers: [recovery.observe] } : {}),
+    ...(decisions ? { decisions, decisionHistoricalContext: false } : {}) };
   if (config.serverPack === 'qiandengji') {
     const { MymcAgentRuntime, MYMC_DEFAULTS, readServerGuide } = await import('agent-mc-qiandengji');
     cfg = merge(MYMC_DEFAULTS, minecraft);
@@ -165,7 +176,7 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
   onRuntime?.(runtime);
   const taskAgent = config.managedGoals ? createManagedGoalOptions({
     llm: ctx.llm, route: agentOptions, sessionId, signal: lifetime.signal,
-    tools: selectTools(runtime.tools(), config.tools).map(tool => tool.name),
+    tools: selectTools(runtime.tools(), config.tools).filter(t => !t.name.endsWith('_practice')).map(tool => tool.name),
   }) : undefined;
   // Newer cores advertise the compact catalogue themselves; older ones ignore the option.
   const server = createMinecraftMcpServer(runtime, coreVersion, { turnOwnership: 'host', ...(taskAgent ? { taskAgent } : {}),
@@ -176,7 +187,9 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
   const bridge = new HarnessBridge(runtime, client);
   const mountedTools = (await client.listTools()).tools;
   const managedGoals = taskAgent && createManagedGoalDelivery({ ctx, client, runtime, tools: mountedTools, dataDir, sessionId });
-  const tools = managedGoals ? mountedTools.filter(tool => tool.name !== managedGoals.taskTool) : mountedTools;
+  // The SDK advertises a disabled practice placeholder even without a worker.
+  // Only the scoped DSH service below owns the active practice tool.
+  const tools = mountedTools.filter(tool => tool.name !== managedGoals?.taskTool && !tool.name.endsWith('_practice'));
   if(config.context?.factsMode&&!['updates','legacy'].includes(config.context.factsMode))throw Error('Unknown context.factsMode');
   const appendFacts=config.context?.factsMode!=='legacy'&&typeof coreClient.FactUpdateStream==='function';
   if(config.context?.factsMode==='updates'&&!appendFacts)throw Error('This core does not provide public fact-update contracts');
@@ -232,6 +245,7 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
     catch (error) { log.warn('Could not settle session goal (%s): %s', pending.reason, error.message); }
   };
   const shutdown = reason => shuttingDown ??= (async () => {
+    recovery?.close();
     clearTimeout(timer);
     try {
       await managedGoals?.close();
@@ -343,7 +357,8 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
     experiments: () => experimentMonitor?.snapshot()??{schema:'agent-mc.experiments/v1',sampledAt:Date.now(),enabled:false,scope:'isolated-practice-only',jobs:[]},
     operatorAction: async action => {
       if (action === 'disconnect') {
-        setPaused(true); continuation.suspend(); inbox.clear(); combatLoop?.stop?.();
+        recovery?.reset();
+        setPaused(true); continuation.suspend(); inbox.clear(); combatLoop?.stop?.(); combatLoop = undefined;
         if (handle) { await managedGoals?.suspend(handle.agent); ctx.goals.disarm(handle.agent); handle.agent.cancel({ kind: 'user', reason: 'Operator disconnected Minecraft' });
           await handle.agent.whenIdle(); await ctx.sessions.flush(handle.agent.session); }
         await bridge.boundary; bridge.turnId = null;
@@ -494,9 +509,14 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
       isConcurrencySafe: () => true,
       execute: (args, exec) => nativeSessionHistory(ctx, handle.agent.session, args, exec.signal),
     });
+    if (recovery) agentCtx.systemPrompt.context({ name:'minecraft:recovery', order:9995, interpolate:false,
+      text: () => {
+        const advice = recovery.context();
+        return advice ? '可选取证建议。先查原任务回执和当前场景，仍由你决定下一步。不得自动重放动作。' + JSON.stringify(advice) : '';
+      } });
     if(config.harness2){
       const {configuredDshPractice}=await import('./harness2.mjs');
-      const practiceTool=await configuredDshPractice({ctx:agentCtx,config,dataDir,sessionId,metrics:runtime.metrics,runtime,
+      const practiceTool=await configuredDshPractice({ctx:agentCtx,config,dataDir,sessionId,metrics:runtime.metrics,runtime,sdk:core,
         bridge,memoryTool:tools.find(t=>t.name.endsWith('_memory'))?.name,lifetimeSignal:lifetime.signal,onMonitor:monitor=>{experimentMonitor=monitor;}});
       if(practiceTool)agentCtx.tools.register(practiceTool);
     }

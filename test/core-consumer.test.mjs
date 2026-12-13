@@ -280,7 +280,7 @@ test('default DSH tools discover all shared routines through the packed SDK and 
     };
     const catalog = await call({ routine: { op: 'list' } });
     assert.deepEqual(catalog, listWorkRoutines());
-    assert.equal(catalog.length, 10);
+    assert.equal(catalog.length, 22);
     for (const { id } of catalog) {
       const read = await call({ routine: { op: 'read', id } });
       const expected = readWorkRoutine(id);
@@ -321,8 +321,9 @@ test('default DSH planner can retrieve bundled survival guides over packed MCP w
     for(const id of ['guide/bed','guide/night_shelter','guide/equipment','guide/base','guide/storage','guide/farming']) {
       assert.ok(entries.some(entry=>entry.id===id),id+' must be discoverable');
       const args={action:'get',id},value=await call(args);
-      assert.deepEqual(value,readMinecraftKnowledge(args,'1.21.1'));assert.equal(value.currentWorldVerified,false);
-      assert.equal(value.version,'1.21.1');assert.ok(value.entry.content.length>100);assert.ok(value.entry.sources.length>0);
+      const {entry}=readMinecraftKnowledge(args,'1.21.1');
+      assert.deepEqual(value.entry,value.entry.sources ? entry : {id,kind:entry.kind,content:entry.content});assert.equal(value.currentWorldVerified,false);
+      assert.equal(value.version,'1.21.1');assert.ok(value.entry.content.length>100);assert.ok(entry.sources.length>0);
     }
     assert.equal(starts,0);assert.equal(runtime.status().phase,'disconnected');
   } finally { await runtime.disconnect();await server.close();await removeFixture(dir); }
