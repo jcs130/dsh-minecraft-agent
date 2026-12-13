@@ -8,6 +8,7 @@ import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 import {configuredDshPractice} from '@jcs130/dsh-minecraft-agent/harness2';
 import {GameMemoryBook} from 'agent-mc-world/client';
 const require=createRequire(import.meta.url);
@@ -63,7 +64,12 @@ if(Math.hypot(dx,dz)<0.65)break;await bot.look(Math.atan2(-dx,-dz),0);await bot.
       assert.deepEqual(await tool.execute({jobId:'packed-walk'},{signal:new AbortController().signal}),result);assert.equal(requests.length,4);
       const journal=JSON.parse(await readFile(join(dir,'practice/jobs/packed-walk/journal.json'),'utf8'));
       assert.equal(journal.memory,'stored');assert.equal(journal.status,'completed');
-      const projected=monitor.snapshot();
+      // The shared read-only monitor caches each sample for two seconds.
+      let projected=monitor.snapshot();
+      for (let i=0;i<25 && projected.jobs[0].status!=='completed';i++) {
+        await delay(100);
+        projected=monitor.snapshot();
+      }
       assert.equal(projected.jobs[0].status,'completed');assert.equal(projected.jobs[0].memory,'stored');
       assert.equal(projected.jobs[0].result.eligible,true);assert.equal(projected.jobs[0].result.adopted,false);
       assert.equal(projected.jobs[0].timeline.filter(t=>t.kind==='trial').length,6);

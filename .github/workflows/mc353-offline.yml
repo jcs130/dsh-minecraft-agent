@@ -10,13 +10,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: npm ci --ignore-scripts --no-fund --no-audit
@@ -27,4 +27,26 @@ jobs:
           python -m pip install -r "$(dirname "$worker")/requirements.txt"
           python "$worker" --check
           export HARNESS2_TEST_WORKER=$(python -c 'import json,sys,tempfile; print(json.dumps(dict(command=sys.executable,workspace=tempfile.mkdtemp())))')
-          node --test test/harness2-packed.test.mjs test/harness-recovery.test.mjs
+          echo "HARNESS2_TEST_WORKER=$HARNESS2_TEST_WORKER" >> "$GITHUB_ENV"
+          npm test
+      - name: Verify the independent DSH experiment host with its own worker
+        run: |
+          git init -q "$RUNNER_TEMP/lab"
+          cd "$RUNNER_TEMP/lab"
+          git fetch -q --depth=1 https://github.com/jcs130/dsh-harness2.git e9524b60ac1ffcfe439da6e74e42131cd310ce6f
+          git checkout -q --detach FETCH_HEAD
+          npm ci --ignore-scripts --no-fund --no-audit
+          python bridges/worker.py --check
+          export H2_WORKER_CONFIG="$RUNNER_TEMP/lab-worker.json"
+          python -c 'import json,os,sys,tempfile; print(json.dumps(dict(command=sys.executable,workspace=tempfile.mkdtemp(),script=os.path.abspath("bridges/worker.py"))))' > "$H2_WORKER_CONFIG"
+          npm test
+      - name: Exercise recovery and withdrawal on a fresh loopback server
+        if: success() || failure()
+        run: |
+          server="$RUNNER_TEMP/flying-squid"
+          git init -q "$server"
+          git -C "$server" fetch -q --depth=1 https://github.com/PrismarineJS/flying-squid.git fa022792d30e79f96c8c8dbf659fc61ae4177b4f
+          git -C "$server" checkout -q --detach FETCH_HEAD
+          npm install --prefix "$server" --omit=dev --ignore-scripts --no-audit --no-fund
+          ln -sfn "$server" "$server/node_modules/flying-squid"
+          node scripts/test-recovery-server.mjs "$server"

@@ -1,0 +1,111 @@
+/** Explicit isolated integration test. This starts its own loopback server and one
+ * offline client. No user profiles, configurable remote addresses or API keys. */
+import { createRequire } from 'node:module';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import assert from 'node:assert/strict';
+import { Vec3 } from 'vec3';
+import { createDshRecovery } from '../src/harness-recovery.mjs';
+import * as learning from 'agent-mc-world/learning';
+import { MinecraftAgentClient, MINECRAFT_CLIENT_DEFAULTS, nullLogger } from 'agent-mc-world/client';
+
+const require = createRequire(import.meta.url);
+const source = resolve(process.argv[2]);
+const worker = JSON.parse(process.env.HARNESS2_TEST_WORKER);
+const dataDir = await mkdtemp(join(tmpdir(), 'mc353-loopback-'));
+const options = { ...require(join(source, 'config/default-settings.json')), version:'1.21.1',
+  host:'127.0.0.1', port:0, 'online-mode':false, 'view-distance':4, logging:false,
+  gameMode:0, worldFolder:false, generation:{name:'superflat',options:{middleThickness:62}} };
+const server = require(source).createMCServer(options);
+let body, recovery, calls=0;
+const receipts = new Map();
+const timeout = setTimeout(()=>{ console.error('Loopback acceptance timed out'); process.exit(1); },240000);
+try {
+  await once(server,'ready');
+  const address = server._server.socketServer.address();
+  assert.equal(address.address,'127.0.0.1');
+  const cfg = {...structuredClone(MINECRAFT_CLIENT_DEFAULTS), host:address.address, port:address.port,
+    version:options.version, username:'RecoveryQA', auth:'offline', enabled:true, viewerPort:0};
+  const config = {minecraft:cfg, name:cfg.username, model:'foreground-fixture', harness2:{
+    enabled:true, autoRecovery:true, adoptRecovery:true, worker, model:{provider:'fixture', model:'probe-order'} }};
+  recovery = createDshRecovery({config, sdk:{learning}, dataDir, sessionId:'isolated', log:console,
+    runtime:()=>body, llm:{async *stream(request) {
+      calls++;
+      assert.equal(request.sessionId,'mc-recovery:isolated');
+      const {stage}=JSON.parse(request.messages[0].content[0].text);
+      const proposal={files:{'skills/minecraft-method/scripts/params.json':JSON.stringify({order:['horizontal','inspect']})}};
+      const reply=stage.startsWith('experience.')?{}:stage.startsWith('select.')?{choice:'A'}:proposal;
+      yield {type:'text-delta',text:JSON.stringify(reply)};
+      yield {type:'finish',reason:'stop'};
+    }}});
+  body = new MinecraftAgentClient({cfg, dataDir, agentName:cfg.username, log:nullLogger(),autoAcknowledgeBarriers:true,
+    eventObservers:[recovery.observe,e=>{
+      if (e.type==='minecraft.task' && e.execution?.terminal) receipts.set(e.execution.id,e.execution);
+    }]});
+  await body.connect();
+  for(let i=0;i<100&&!body.status().connection?.ready;i++) await delay(250);
+  assert.ok(body.status().connection?.ready);
+  await delay(1500);
+  const position=()=>body.currentFacts().observation.position;
+  const move=async at=>{
+    const accepted=await body.call('mc_do',{steps:[{skill:'goto',at}]});
+    const id=accepted.execution?.id;
+    assert.ok(id,'Expected an original task ID: '+accepted.text?.slice(0,120));
+    for(let i=0;i<240&&!receipts.has(id);i++) await delay(100);
+    const terminal=receipts.get(id);
+    assert.ok(terminal,'No matching terminal for '+id);
+    const step=terminal.evidence.steps[0], e=step.observedEffect;
+    console.log('native receipt',JSON.stringify({id,phase:terminal.phase,at,world:e.dimension,
+      before:e.before.position,after:e.after.position,changed:e.changed.position,reason:step.why}));
+    return terminal.phase;
+  };
+  const target = dx => {
+    const p=position();
+    return [Math.floor(p.x)+dx,Math.floor(p.y)+10,Math.floor(p.z)];
+  };
+  // Deliberately ask about unsupported heights in a fresh, empty flat world.
+  for(const dx of [5,7]) assert.equal(await move(target(dx)),'blocked');
+  await recovery.idle();
+  const method=()=>recovery.snapshot().slots.height.method;
+  assert.ok(method() && !method().adopted);
+  assert.ok(calls>0 && calls<=6);
+  console.log('isolated candidate',JSON.stringify(method()));
+  // Foreground policy chooses each fresh horizontal probe. The optimizer has no body port.
+  async function probe(dx,expected) {
+    const [x,y,z]=target(dx);
+    assert.equal(await move([x,y,z]),'blocked');
+    const advice=recovery.context();
+    assert.equal(advice?.probe.applied,'horizontal');
+    assert.equal(await move([x,z]),expected);
+  }
+  await probe(6,'completed');assert.equal(method().wins,1);
+  await probe(7,'completed');assert.equal(method().adopted,true);
+  await probe(8,'completed');
+  assert.ok(recovery.snapshot().events.some(e=>e.event==='reused'));
+  // Change this disposable server's terrain to make both subsequent routes unavailable.
+  // The server adds an enclosure in empty space. No client digging or block placement.
+  const p=position();
+  for(let x=-2;x<=2;x++) for(let z=-2;z<=2;z++) if(Math.max(Math.abs(x),Math.abs(z))===2) {
+    for(let h=0;h<5;h++) await server.setBlock(server.overworld,
+      new Vec3(Math.floor(p.x)+x,Math.floor(p.y)+h,Math.floor(p.z)+z),server.registry.blocksByName.bedrock.minStateId);
+  }
+  await delay(600);
+  await probe(9,'blocked');assert.equal(method().losses,1);
+  await probe(10,'blocked');assert.equal(method(),undefined);
+  const events=recovery.snapshot().events.map(e=>e.event);
+  assert.ok(events.includes('withdrawn'));
+  console.log('isolated server proof',JSON.stringify({events,calls,receipts:receipts.size,model:'deterministic fixture'}));
+} catch (error) {
+  console.error(error);
+  process.exitCode=1;
+} finally {
+  recovery?.close();
+  await body?.disconnect();
+  await server.destroy();
+  clearTimeout(timeout);
+  // Flying Squid also installs a console reader for this standalone process.
+  process.exit(process.exitCode ?? 0);
+}
