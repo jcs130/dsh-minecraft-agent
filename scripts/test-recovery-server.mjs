@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { Vec3 } from 'vec3';
+import { configuredDshPractice } from '../src/harness2.mjs';
 import { createDshRecovery } from '../src/harness-recovery.mjs';
 import * as learning from 'agent-mc-world/learning';
 import { MinecraftAgentClient, MINECRAFT_CLIENT_DEFAULTS, nullLogger } from 'agent-mc-world/client';
@@ -22,6 +23,65 @@ const options = { ...require(join(source, 'config/default-settings.json')), vers
 const server = require(source).createMCServer(options);
 let body, recovery, calls=0;
 const receipts = new Map();
+
+// Exercise the actual DSH mc_practice entry with a validated, saved SDK method.
+// Only syntax validation and library reads/writes touch the original client.
+// Both acquisition trials run in the SDK's isolated resource environment.
+async function resourceCheck(config) {
+  const methodId='inspect-resource', id='acquire-one-log';
+  const code='return (await mc.state()).snapshot.position;';
+  const validation=await body.call('mc_script',{name:methodId,code,validate:true});
+  const validationRunId=validation.execution.evidence.localId;
+  for(let i=0;i<100&&!receipts.has(validation.execution.id);i++) await delay(100);
+  assert.equal(receipts.get(validation.execution.id)?.phase,'validated');
+  const saved=await body.call('mc_script',{library:{op:'save',id:methodId,code,parent:null,
+    description:'Inspect the local fixture',conditions:['Only in isolated trials'],validationRunId}});
+  const {revision}=JSON.parse(saved.text).reference;
+  const candidate=[
+    'const s=(await mc.state()).snapshot;',
+    "if(s.entities.some(e=>e.visible&&e.item?.name==='oak_log'))return mc.do([{skill:'pickup',item:'oak_log'}]);",
+    "const b=await bot.blockAt({x:1,y:64,z:0});",
+    "if(b?.name==='oak_log')return mc.do([{skill:'collect',block:b.name,count:1}]);",
+  ].join('\n');
+  let close, proposals=0;
+  const tool=await configuredDshPractice({config,dataDir,sessionId:'fixture',runtime:body,
+    ctx:{effect:factory=>{close=factory();},llm:{async *stream(request){
+      assert.equal(request.sessionId,'harness2:fixture');
+      const {stage}=JSON.parse(request.messages[0].content[0].text);
+      const reply=stage.startsWith('experience.')?{}:stage.startsWith('select.')?{choice:'A'}:
+        {files:{'skills/minecraft-method/scripts/run.js':candidate}};
+      proposals++;
+      yield {type:'text-delta',text:JSON.stringify(reply)};
+      yield {type:'finish',reason:'stop'};
+    }}},
+    bridge:{async call(name,args){
+      assert.equal(name,'mc_script');
+      assert.equal(args.library?.op,'read');
+      return {structuredContent:await body.call(name,args)};
+    }}});
+  const execute=args=>tool.execute(args,{signal:new AbortController().signal});
+  try {
+    const start={op:'start',id,methodId,revision,environment:'resource-acquisition',task:'Gain one oak log in inventory.'};
+    const admitted=await execute(start);
+    assert.ok(admitted.accepted&&!admitted.terminal&&!admitted.adopted);
+    await assert.rejects(execute(start),/already/);
+    let row;
+    for(let i=0;i<600;i++) {
+      await delay(200);
+      row=await execute({op:'result',id});
+      if(row.result||row.error||row.status==='failed') break;
+    }
+    assert.equal(row.status,'completed',JSON.stringify([row.status,row.error,row.failure]));
+    const {train,holdout,gate,trials,modelCalls}=row.result;
+    assert.equal(row.source.revision,revision);
+    assert.ok(gate.eligible&&!gate.adopted);
+    assert.equal(modelCalls,proposals);
+    const measured=[train,...holdout].map(c=>[c.caseId,c.baseline.measurements.gained,c.candidate.measurements.gained]);
+    assert.deepEqual(measured,[['acquire-dropped-item',0,1],['acquire-block',0,1]]);
+    console.log('resource proof',JSON.stringify({revision,measured,trials,modelCalls,adopted:gate.adopted}));
+  } finally { await close(); }
+}
+
 const timeout = setTimeout(()=>{ console.error('Loopback acceptance timed out'); process.exit(1); },240000);
 try {
   await once(server,'ready');
@@ -43,7 +103,7 @@ try {
     }}});
   body = new MinecraftAgentClient({cfg, dataDir, agentName:cfg.username, log:nullLogger(),autoAcknowledgeBarriers:true,
     eventObservers:[recovery.observe,e=>{
-      if (e.type==='minecraft.task' && e.execution?.terminal) receipts.set(e.execution.id,e.execution);
+      if (['minecraft.task','minecraft.method'].includes(e.type) && e.execution?.terminal) receipts.set(e.execution.id,e.execution);
     }]});
   await body.connect();
   for(let i=0;i<100&&!body.status().connection?.ready;i++) await delay(250);
@@ -100,6 +160,7 @@ try {
   const events=recovery.snapshot().events.map(e=>e.event);
   assert.ok(events.includes('withdrawn'));
   console.log('isolated server proof',JSON.stringify({events,calls,receipts:receipts.size,model:'deterministic fixture'}));
+  await resourceCheck({...config,harness2:{...config.harness2,model:{provider:'fixture',model:'resource-proposer'}}});
 } catch (error) {
   console.error(error);
   process.exitCode=1;
