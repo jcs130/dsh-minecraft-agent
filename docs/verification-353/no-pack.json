@@ -1,0 +1,12 @@
+{
+  "adapterVersion": "0.3.0-rc.36",
+  "coreVersion": "0.5.7-rc.160-preview.353",
+  "managedCoreVersion": null,
+  "viewerIncluded": true,
+  "productionTsxDependency": false,
+  "serverPackVersion": null,
+  "sharedPhysicalCore": null,
+  "readOnly": true,
+  "modelRequests": 0,
+  "gameConnections": 0
+}

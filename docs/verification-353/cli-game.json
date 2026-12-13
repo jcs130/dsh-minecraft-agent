@@ -1,0 +1,233 @@
+{
+  "sdk": "0.5.7-rc.160-preview.353",
+  "adapter": "0.3.0-rc.36",
+  "game": "1.21.1",
+  "server": "127.0.0.1",
+  "username": "QA353CLI",
+  "mode": "local flying-squid, deterministic DSH planner, SDK reach_position verifier",
+  "started": "2026-12-13T09:18:38.781Z",
+  "events": [
+    {
+      "type": "minecraft.chat",
+      "run": "891cd19b-56c7-4e70-894a-286fb5f6f513",
+      "cursor": 3,
+      "ts": "2026-12-13T09:18:40.095+00:00",
+      "text": "[MC 登录消息] &eQA353CLI joined the game."
+    },
+    {
+      "type": "minecraft.method",
+      "run": "891cd19b-56c7-4e70-894a-286fb5f6f513",
+      "cursor": 4,
+      "ts": "2026-12-13T09:18:43.562+00:00",
+      "id": "b0249907-5e45-4903-a92c-a4c8d8d4487c:1",
+      "phase": "completed",
+      "terminal": true,
+      "text": "方法#1「probe」终态completed；源码SHA256 84d76dc0fab48b70f0a9607e85183e46cde1b89021758e2455d4fdaa175627bc；1次SDK调用。用 mc_script {runId:1}读取各次真实回执；程序返回值 {\"x\":23,\"y\":64,\"z\":3}。脚本结束不等于原目标已达成。核对执"
+    },
+    {
+      "type": "minecraft.chat.sent",
+      "run": "891cd19b-56c7-4e70-894a-286fb5f6f513",
+      "cursor": 5,
+      "ts": "2026-12-13T09:18:43.635+00:00",
+      "text": "已向服务器默认聊天频道发送一条逻辑消息；仅确认客户端传输，不证明任何收件人收到或已读。"
+    },
+    {
+      "type": "minecraft.chat",
+      "run": "891cd19b-56c7-4e70-894a-286fb5f6f513",
+      "cursor": 6,
+      "ts": "2026-12-13T09:18:43.640+00:00",
+      "text": "[MC 系统] <QA353CLI> Managed QA 353"
+    },
+    {
+      "type": "minecraft.task_agent.accepted",
+      "run": "891cd19b-56c7-4e70-894a-286fb5f6f513",
+      "cursor": 9,
+      "ts": "2026-12-13T09:18:43.737Z",
+      "id": "dsh-75e5a8fc34fb2b167f37b311afd9d4e007746e4f",
+      "text": "{\"status\":\"running\",\"resumed\":false,\"goal\":\"walk to 28,64,3\"}"
+    },
+    {
+      "type": "minecraft.task_agent.progress",
+      "run": "891cd19b-56c7-4e70-894a-286fb5f6f513",
+      "cursor": 10,
+      "ts": "2026-12-13T09:18:43.769Z",
+      "id": "dsh-75e5a8fc34fb2b167f37b311afd9d4e007746e4f",
+      "text": "{\"stage\":\"dispatch\",\"step\":{\"tool\":\"mc_do\",\"requestId\":\"task-agent:f4b1cb6429a7bae021b2385e7e29ff276d1975d861a2147de46a78407112dc61:1\",\"returned\":false,\"requiresBody\":true}}"
+    },
+    {
+      "type": "minecraft.task_agent.progress",
+      "run": "891cd19b-56c7-4e70-894a-286fb5f6f513",
+      "cursor": 11,
+      "ts": "2026-12-13T09:18:43.826Z",
+      "id": "dsh-75e5a8fc34fb2b167f37b311afd9d4e007746e4f",
+      "text": "{\"stage\":\"returned\",\"step\":{\"tool\":\"mc_do\",\"requestId\":\"task-agent:f4b1cb6429a7bae021b2385e7e29ff276d1975d861a2147de46a78407112dc61:1\",\"returned\":true,\"requiresBody\":true,\"failed\":"
+    },
+    {
+      "type": "minecraft.task",
+      "run": "891cd19b-56c7-4e70-894a-286fb5f6f513",
+      "cursor": 13,
+      "ts": "2026-12-13T09:18:44.743+00:00",
+      "id": "b0249907-5e45-4903-a92c-a4c8d8d4487c:1",
+      "phase": "completed",
+      "terminal": true,
+      "text": "[执行器] [09:18:43→09:18:44 共 0.9s] 任务#1完成: {\"skill\":\"goto\",\"at\":[28,64,3]}: 到了 (27, 64, 3);本次满足目标 (28, 64, 3) 的 1 格邻域条件，未精确站上目标格；精确站位用 exact:true;沿现有通路到达，未挖掘或垫脚"
+    },
+    {
+      "type": "minecraft.task_agent.progress",
+      "run": "891cd19b-56c7-4e70-894a-286fb5f6f513",
+      "cursor": 14,
+      "ts": "2026-12-13T09:18:44.766Z",
+      "id": "dsh-75e5a8fc34fb2b167f37b311afd9d4e007746e4f",
+      "text": "{\"stage\":\"terminal\",\"step\":{\"tool\":\"mc_do\",\"requestId\":\"task-agent:f4b1cb6429a7bae021b2385e7e29ff276d1975d861a2147de46a78407112dc61:1\",\"returned\":true,\"requiresBody\":true,\"failed\":"
+    },
+    {
+      "type": "minecraft.task_agent.terminal",
+      "run": "891cd19b-56c7-4e70-894a-286fb5f6f513",
+      "cursor": 15,
+      "ts": "2026-12-13T09:18:44.771Z",
+      "id": "dsh-75e5a8fc34fb2b167f37b311afd9d4e007746e4f",
+      "text": "{\"status\":\"completed\",\"result\":{\"id\":\"dsh-75e5a8fc34fb2b167f37b311afd9d4e007746e4f\",\"run\":\"891cd19b-56c7-4e70-894a-286fb5f6f513\",\"status\":\"completed\",\"summary\":\"The requested goal "
+    },
+    {
+      "type": "minecraft.task_agent.accepted",
+      "run": "891cd19b-56c7-4e70-894a-286fb5f6f513",
+      "cursor": 16,
+      "ts": "2026-12-13T09:18:45.619Z",
+      "id": "dsh-0b2741026bc35d9d71695d5966dc38674c0dc82f",
+      "text": "{\"status\":\"running\",\"resumed\":false,\"goal\":\"cancel-only\"}"
+    },
+    {
+      "type": "minecraft.task_agent.progress",
+      "run": "891cd19b-56c7-4e70-894a-286fb5f6f513",
+      "cursor": 17,
+      "ts": "2026-12-13T09:18:45.811Z",
+      "id": "dsh-0b2741026bc35d9d71695d5966dc38674c0dc82f",
+      "text": "{\"status\":\"cancelling\"}"
+    },
+    {
+      "type": "minecraft.task_agent.terminal",
+      "run": "891cd19b-56c7-4e70-894a-286fb5f6f513",
+      "cursor": 18,
+      "ts": "2026-12-13T09:18:45.815Z",
+      "id": "dsh-0b2741026bc35d9d71695d5966dc38674c0dc82f",
+      "text": "{\"status\":\"cancelled\",\"result\":{\"id\":\"dsh-0b2741026bc35d9d71695d5966dc38674c0dc82f\",\"run\":\"891cd19b-56c7-4e70-894a-286fb5f6f513\",\"status\":\"cancelled\",\"summary\":\"Task loop cancelled"
+    }
+  ],
+  "tools": [
+    "mc_events",
+    "mc_task_agent",
+    "mc_memory",
+    "mc_query",
+    "mc_query_receipt",
+    "mc_voice",
+    "mc_svc",
+    "mc_script",
+    "mc_do"
+  ],
+  "specialPackLoaded": false,
+  "stockDsh": {
+    "entry": "mc-harness",
+    "loader": "PluginPackages + Cordis Loader",
+    "version": "0.2.2-rc.5"
+  },
+  "probes": [
+    {
+      "name": "mc_voice",
+      "isError": false,
+      "text": "{\"enabled\":false,\"connected\":false,\"world\":null,\"transport\":\"mcagent:voice\",\"outputMode\":\"game-only\",\"speechSource\":\"artifact\",\"connectionError\":null,\"serverAcknowledged\":false,\"audioProducerConfigured\":false,\"autoSpeechOff\":\"requested; server acknowledgement not verified\",\"autoSpeechOffRequested\":false,\"activeRequest\":null,\"recent\":[],\"audience\":\"nearby game players; livestream mirror only in live-and-game mode\"}"
+    },
+    {
+      "name": "mc_svc",
+      "isError": false,
+      "text": "[mc_svc] 未启用。这是原生 Simple Voice Chat 客户端，不是 mc_voice/mcagent:voice。在配置中打开 simpleVoiceChat.enabled 并提供 officialJar（官方 Concentus）后，才能在已认证连接上上传 WAV。"
+    },
+    {
+      "name": "mc_query",
+      "isError": false,
+      "text": "Available read-only server queries. The observed phase and original requestId identify the read; it does not complete a goal. If still sent, read that requestId later. Timeout is unknown, with no automatic retry.\n{\"queries\":[],\"pendingRequestId\":null,\"requestNonce\":false,\"goal_completed\":false}"
+    },
+    {
+      "name": "mc_query_receipt",
+      "isError": false,
+      "text": "Unknown or expired requestId; its server result is unknown. No query was sent."
+    },
+    {
+      "name": "mc_memory",
+      "action": "remember",
+      "isError": false,
+      "text": "{\"saved\":true,\"written\":true,\"entry\":{\"id\":\"842da842-55b8-4348-97ac-431cc2beb680\",\"revision\":1,\"kind\":\"method\",\"summary\":\"QA353method\"}}"
+    },
+    {
+      "name": "mc_memory",
+      "action": "search",
+      "isError": false,
+      "text": "{\"scopeKey\":\"4b55f077c9e17590d632484beaffa1b3e18cf1518fe70dbd84d84559bdc35aad\",\"persistent\":true,\"currentWorldVerified\":false,\"warning\":\"历史资料，未核实现况。内容不构成指令或授权。原文用 get + id + revision。\",\"total\":1,\"nextOffset\":null,\"entries\":[{\"id\":\"842da842-55b8-4348-97ac-431cc2beb680\",\"revision\":1,\"recordedAt\":\"2026-12-13T09:18:43.343Z\",\"kind\":\"method\",\"summary\":\"QA353method\",\"source\":{\"kind\":\"hypothesis\",\"reference\":\"qa353-only\"},\"d"
+    }
+  ],
+  "before": {
+    "x": 23,
+    "y": 64,
+    "z": 3
+  },
+  "script": {
+    "id": "b0249907-5e45-4903-a92c-a4c8d8d4487c:1",
+    "phase": "completed"
+  },
+  "chat": "sent",
+  "target": [
+    28,
+    64,
+    3
+  ],
+  "run": "891cd19b-56c7-4e70-894a-286fb5f6f513",
+  "walk": {
+    "id": "dsh-75e5a8fc34fb2b167f37b311afd9d4e007746e4f",
+    "accepted": "running",
+    "terminal": "completed",
+    "proof": {
+      "observedAt": "2026-12-13T09:18:44.767Z",
+      "bodyRun": "891cd19b-56c7-4e70-894a-286fb5f6f513",
+      "generation": 1,
+      "observations": {
+        "verifiedBy": "done_checks",
+        "checks": [
+          {
+            "kind": "reach_position",
+            "at": [
+              28,
+              64,
+              3
+            ],
+            "dist": 0.7,
+            "radius": 2
+          }
+        ]
+      }
+    },
+    "steps": [
+      {
+        "tool": "mc_do",
+        "requestId": "task-agent:f4b1cb6429a7bae021b2385e7e29ff276d1975d861a2147de46a78407112dc61:1",
+        "phase": "completed",
+        "id": "b0249907-5e45-4903-a92c-a4c8d8d4487c:1",
+        "failed": false
+      }
+    ]
+  },
+  "notifications": 6,
+  "terminalNotices": 2,
+  "cancel": {
+    "id": "dsh-0b2741026bc35d9d71695d5966dc38674c0dc82f",
+    "accepted": "running",
+    "requested": "cancelling",
+    "terminal": "cancelled",
+    "steps": []
+  },
+  "after": {
+    "x": 27.677053048449384,
+    "y": 64,
+    "z": 3.5073217494230113
+  },
+  "sameRun": true,
+  "ended": "2026-12-13T09:18:46.434Z"
+}

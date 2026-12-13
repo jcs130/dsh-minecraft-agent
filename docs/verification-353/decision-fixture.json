@@ -1,0 +1,45 @@
+{
+  "mode": "synthetic loopback only, zero real inference",
+  "results": [
+    {
+      "protocol": "native",
+      "requested": "StartLux-Decision-v1.1-2B-Instant",
+      "model": "StartLux-Decision-v1.1-2B-Instant",
+      "anonymousStatus": 401,
+      "choice": "inspect_A",
+      "confidence": 0.9,
+      "elapsedMs": 3,
+      "applied": false
+    },
+    {
+      "model": "StartLux-Decision-v1.1-2B-Instant",
+      "invalid": "id",
+      "rejected": true
+    },
+    {
+      "model": "StartLux-Decision-v1.1-2B-Instant",
+      "invalid": "confidence",
+      "rejected": true
+    },
+    {
+      "protocol": "native",
+      "requested": "jev-latest",
+      "model": "jev-latest",
+      "anonymousStatus": 401,
+      "choice": "inspect_A",
+      "confidence": 0.9,
+      "elapsedMs": 3,
+      "applied": false
+    },
+    {
+      "model": "jev-latest",
+      "invalid": "id",
+      "rejected": true
+    },
+    {
+      "model": "jev-latest",
+      "invalid": "confidence",
+      "rejected": true
+    }
+  ]
+}

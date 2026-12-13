@@ -1,0 +1,51 @@
+2026-12-13T09:26:25.9080996Z {"ready": true, "upstreamRevision": "1cfe254e8d25b15f37048c3730134686abe60335"}
+2026-12-13T09:26:31.9929357Z ✔ isolated resource executor measures 2 → 3 oak logs for a drop and a held-out block (366.036013ms)
+2026-12-13T09:26:31.9932686Z ✔ pinned Google worker optimizes probe order against separate replay fixtures via a deterministic DSH stream (234.542168ms)
+2026-12-13T09:26:34.4188232Z ✔ packed DSH tool uses native DeepSeek, actual pinned Harness2, physical probes and existing game memory (2137.95046ms)
+2026-12-13T09:26:39.6007138Z ℹ tests 343
+2026-12-13T09:26:39.6007367Z ℹ pass 343
+2026-12-13T09:26:39.6007480Z ℹ fail 0
+2026-12-13T09:26:39.6007713Z ℹ skipped 0
+2026-12-13T09:26:48.6247609Z {"ready": true, "upstreamRevision": "1cfe254e8d25b15f37048c3730134686abe60335"}
+2026-12-13T09:26:50.0699904Z ℹ tests 21
+2026-12-13T09:26:50.0700356Z ℹ pass 21
+2026-12-13T09:26:50.0700535Z ℹ fail 0
+2026-12-13T09:26:50.0700904Z ℹ skipped 0
+2026-12-13T09:27:04.3684033Z Harness2 recovery height observed
+2026-12-13T09:27:04.3945215Z native receipt {"id":"4973da6f-5551-448a-9c4b-0f3ec31d372b:1","phase":"blocked","at":[18,74,10],"world":"minecraft:overworld","before":[24,64,10],"after":[24,64,10],"changed":false,"reason":"目标附近有能容身的空位 (18, 74, 10)，但脚下缺少支撑；没有核实到该高…"}
+2026-12-13T09:27:05.7192227Z Harness2 recovery height observed
+2026-12-13T09:27:05.7192605Z Harness2 recovery height training recover-c05a7730-c420-465e-8591-3658df0dd528
+2026-12-13T09:27:05.7271686Z native receipt {"id":"4973da6f-5551-448a-9c4b-0f3ec31d372b:2","phase":"blocked","at":[8,74,10],"world":"minecraft:overworld","before":[24,64,10],"after":[24,64,10],"changed":false,"reason":"目标附近有能容身的空位 (8, 74, 10)，但脚下缺少支撑；没有核实到该高度…"}
+2026-12-13T09:27:05.9304317Z Harness2 recovery height candidate recover-c05a7730-c420-465e-8591-3658df0dd528
+2026-12-13T09:27:05.9307693Z isolated candidate {"id":"recover-c05a7730-c420-465e-8591-3658df0dd528","order":["horizontal","inspect"],"revision":"16487b992a9dce7b1a6eb58cb1e50d19b342d8c697610dd1d06ed94c6250262c","calls":4,"trials":6,"created":1797154025930,"wins":0,"losses":0,"adopted":false}
+2026-12-13T09:27:07.2544620Z Harness2 recovery height observed
+2026-12-13T09:27:07.2545015Z Harness2 recovery height field-test recover-c05a7730-c420-465e-8591-3658df0dd528
+2026-12-13T09:27:07.2550325Z native receipt {"id":"4973da6f-5551-448a-9c4b-0f3ec31d372b:3","phase":"blocked","at":[36,74,10],"world":"minecraft:overworld","before":[24,64,10],"after":[24,64,10],"changed":false,"reason":"目标附近有能容身的空位 (36, 74, 10)，但脚下缺少支撑；没有核实到该高…"}
+2026-12-13T09:27:09.3170063Z Harness2 recovery height verified recover-c05a7730-c420-465e-8591-3658df0dd528
+2026-12-13T09:27:09.3647198Z native receipt {"id":"4973da6f-5551-448a-9c4b-0f3ec31d372b:4","phase":"completed","at":[36,10],"world":"minecraft:overworld","before":[24,64,10],"after":[34.237362072516305,64,10.50031761270982],"changed":true,"reason":null}
+2026-12-13T09:27:10.6829867Z Harness2 recovery height observed
+2026-12-13T09:27:10.6830240Z Harness2 recovery height field-test recover-c05a7730-c420-465e-8591-3658df0dd528
+2026-12-13T09:27:10.6865490Z native receipt {"id":"4973da6f-5551-448a-9c4b-0f3ec31d372b:5","phase":"blocked","at":[47,74,10],"world":"minecraft:overworld","before":[34.51991154195221,64,10.50031761270982],"after":[34.569961899093414,64,10.50031761270982],"changed":true,"reason":"目标附近有能容身的空位 (47, 74, 10)，但脚下缺少支撑；没有核实到该高…"}
+2026-12-13T09:27:12.7668477Z Harness2 recovery height verified recover-c05a7730-c420-465e-8591-3658df0dd528
+2026-12-13T09:27:12.7668886Z Harness2 recovery height adopted recover-c05a7730-c420-465e-8591-3658df0dd528
+2026-12-13T09:27:12.7975711Z native receipt {"id":"4973da6f-5551-448a-9c4b-0f3ec31d372b:6","phase":"completed","at":[47,10],"world":"minecraft:overworld","before":[34.569961899093414,64,10.50031761270982],"after":[45.176537126580726,64,10.500317612708365],"changed":true,"reason":null}
+2026-12-13T09:27:14.1198647Z Harness2 recovery height observed
+2026-12-13T09:27:14.1199140Z Harness2 recovery height reused recover-c05a7730-c420-465e-8591-3658df0dd528
+2026-12-13T09:27:14.1215501Z native receipt {"id":"4973da6f-5551-448a-9c4b-0f3ec31d372b:7","phase":"blocked","at":[59,74,10],"world":"minecraft:overworld","before":[45.41341029987964,64,10.500317612708365],"after":[45.50913705145833,64,10.500317612708365],"changed":true,"reason":"目标附近有能容身的空位 (59, 74, 10)，但脚下缺少支撑；没有核实到该高…"}
+2026-12-13T09:27:16.4289123Z Harness2 recovery height verified recover-c05a7730-c420-465e-8591-3658df0dd528
+2026-12-13T09:27:16.4315358Z native receipt {"id":"4973da6f-5551-448a-9c4b-0f3ec31d372b:8","phase":"completed","at":[59,10],"world":"minecraft:overworld","before":[45.50913705145833,64,10.500317612708365],"after":[57.23817968062311,64,10.50031761270676],"changed":true,"reason":null}
+2026-12-13T09:27:17.1587163Z Harness2 recovery height observed
+2026-12-13T09:27:17.1587685Z Harness2 recovery height reused recover-c05a7730-c420-465e-8591-3658df0dd528
+2026-12-13T09:27:17.2468443Z native receipt {"id":"4973da6f-5551-448a-9c4b-0f3ec31d372b:9","phase":"blocked","at":[70,74,10],"world":"minecraft:overworld","before":[57.570779605517764,64,10.50031761270676],"after":[57.570779605517764,64,10.50031761270676],"changed":false,"reason":"目标附近有能容身的空位 (70, 74, 10)，但脚下缺少支撑；没有核实到该高…"}
+2026-12-13T09:27:17.4164709Z Harness2 recovery height negative recover-c05a7730-c420-465e-8591-3658df0dd528
+2026-12-13T09:27:17.4165659Z Harness2 recovery horizontal-path observed
+2026-12-13T09:27:17.4561068Z native receipt {"id":"4973da6f-5551-448a-9c4b-0f3ec31d372b:10","phase":"blocked","at":[70,10],"world":"minecraft:overworld","before":[57.570779605517764,64,10.50031761270676],"after":[57.570779605517764,64,10.50031761270676],"changed":false,"reason":"⚠ 当前被四面实心方块围困（(57, 64, 10)，约 9 格：北(57, 6…"}
+2026-12-13T09:27:17.5643840Z Harness2 recovery height observed
+2026-12-13T09:27:17.5652986Z Harness2 recovery height reused recover-c05a7730-c420-465e-8591-3658df0dd528
+2026-12-13T09:27:17.5654948Z native receipt {"id":"4973da6f-5551-448a-9c4b-0f3ec31d372b:11","phase":"blocked","at":[45,74,10],"world":"minecraft:overworld","before":[57.570779605517764,64,10.50031761270676],"after":[57.570779605517764,64,10.50031761270676],"changed":false,"reason":"目标附近有能容身的空位 (45, 74, 10)，但脚下缺少支撑；没有核实到该高…"}
+2026-12-13T09:27:17.7121464Z Harness2 recovery height negative recover-c05a7730-c420-465e-8591-3658df0dd528
+2026-12-13T09:27:17.7122032Z Harness2 recovery height withdrawn recover-c05a7730-c420-465e-8591-3658df0dd528
+2026-12-13T09:27:17.7123391Z Harness2 recovery horizontal-path observed
+2026-12-13T09:27:17.7726549Z native receipt {"id":"4973da6f-5551-448a-9c4b-0f3ec31d372b:12","phase":"blocked","at":[45,10],"world":"minecraft:overworld","before":[57.570779605517764,64,10.50031761270676],"after":[57.570779605517764,64,10.50031761270676],"changed":false,"reason":"⚠ 当前被四面实心方块围困（(57, 64, 10)，约 9 格：北(57, 6…"}
+2026-12-13T09:27:17.7728718Z isolated server proof {"events":["observed","observed","training","candidate","observed","field-test","verified","observed","field-test","verified","adopted","observed","reused","verified","observed","reused","negative","observed","observed","reused","negative","withdrawn","observed"],"calls":4,"receipts":12,"model":"deterministic fixture"}
+2026-12-13T09:27:18.8116950Z resource proof {"revision":"12ef43ce2a316d75a1a1c318289f8168c976fed3150121a81b9a0f85ed5517c0","measured":{"train":[0,1],"holdout":[["acquire-block",0,1]]},"trials":6,"modelCalls":4,"adopted":false}

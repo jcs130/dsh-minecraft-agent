@@ -1,0 +1,22 @@
+{
+  "adapter": "mc-harness",
+  "host": "0.2.2-rc.5",
+  "engines": "^0.2.0-rc.2 || ^0.2.1-rc.2 || 0.2.2-rc.5 || 0.2.3-alpha.3",
+  "default": "node_modules\\agent-mc-world\\dist\\runtime\\src\\client\\index.js",
+  "managed": "assets\\managed-core\\package\\dist\\runtime\\src\\client\\index.js",
+  "managedOwn": true,
+  "distinct": true,
+  "version": "0.5.7-rc.160-preview.353",
+  "zod": "4.6.6",
+  "vec3": "0.2.0",
+  "packLoaded": false,
+  "explicit": "function",
+  "publicExports": [
+    "createMinecraftMcpServer",
+    "createDecisionPort",
+    "Harness2Runner",
+    "Harness2PracticeService",
+    "RecoveryLoop",
+    "harnessRecoveryTrainer"
+  ]
+}

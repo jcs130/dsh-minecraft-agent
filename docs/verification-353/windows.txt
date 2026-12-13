@@ -1,0 +1,19 @@
+✔ installed core matches the adapter pin and exposes the authored-method lifecycle (1.2875ms)
+✔ practice never falls back to main or System 1 and remains opt-in (1.5947ms)
+✔ real SDK practice service lists the bounded resource environment without starting a worker (67.3724ms)
+✔ isolated resource executor measures 2 → 3 oak logs for a drop and a held-out block (486.7815ms)
+✔ distinct failures launch asynchronously, offline replay stays unadopted, two field wins permit reuse then two losses withdraw (24.5904ms)
+✔ no host approval, stale samples and world changes cannot authorize adoption or carry advice (16.6692ms)
+﹣ pinned Google worker optimizes probe order against separate replay fixtures via a deterministic DSH stream (0.1408ms) # SKIP
+✔ createCustomDecisionPort supports native Jev-style, OpenAI Chat, and OpenAI Responses endpoints (47.2788ms)
+﹣ packed DSH tool uses native DeepSeek, actual pinned Harness2, physical probes and existing game memory (0.4323ms) # SKIP
+✔ stock DSH loads SDK, MCP, actual offline IPC, server pack, physics and fresh Worker (8520.3279ms)
+✔ the actual mixed message read/review contract uses its per-result revision, never the review write (0.2838ms)
+ℹ tests 343
+ℹ suites 0
+ℹ pass 341
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 2
+ℹ todo 0
+ℹ duration_ms 10133.828

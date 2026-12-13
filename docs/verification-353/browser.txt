@@ -1,0 +1,15 @@
+http 404 /atlas-animations.json
+http 404 /overlay/performance.json
+console 200 {"title":"Agent MC · 游戏面板","body":"A\nMC\nQA353Managed\n\nQA deterministic port · 思考设置未知\n\n环境已启动\n游戏画面\n连接与账号\n系统一 / 系统二\n实验室\n独立指标页 ↗\n\nAgent 状态：idle · 画面来自执行动作的同一连接。\n\n采样 17:0","canvases":[]}
+http 404 /atlas-animations.json
+http 404 /overlay/performance.json
+view0 200 {"title":"Minecraft 画面","body":"第一人称\n第三人称\n3D观战\n全屏\n背包 E\n夜视 自动\n音效 点击开启\n音乐 点击开启\n声音设置\n人物模型\n消息记录\n观察照片\n画质与特效\n简洁\n显示\n地表地图\n北 ↑\n−\n＋\n24, 64, 24\n思考与工具\n等待宿主记录\n展开决策记录（最近 0 条）\n画","canvases":[[1,1,true],[256,256,false],[128,128,true],[1,1,true],[1,1,true],[1100,690,true],[80,48,false],[80,48,false]]}
+http 404 /atlas-animations.json
+http 404 /overlay/performance.json
+view1 200 {"title":"Minecraft 画面","body":"第一人称\n第三人称\n3D观战\n镜头与运镜\n全屏\n背包 E\n夜视 自动\n音效 点击开启\n音乐 点击开启\n声音设置\n人物模型\n消息记录\n观察照片\n画质与特效\n简洁\n显示\n地表地图\n北 ↑\n−\n＋\n24, 64, 24\n思考与工具\n等待宿主记录\n展开决策记录（最近 ","canvases":[[1,1,true],[256,256,false],[128,128,true],[1,1,true],[1,1,true],[1100,690,true],[80,48,false],[80,48,false]]}
+http 404 /atlas-animations.json
+http 404 /overlay/performance.json
+view2 200 {"title":"Minecraft 画面","body":"第一人称\n第三人称\n3D观战\n↶\n↷\n+\n−\n俯视\n复位\n全屏\n背包 E\n夜视 自动\n音效 点击开启\n音乐 点击开启\n声音设置\n人物模型\n消息记录\n观察照片\n画质与特效\n简洁\n显示\n地表地图\n北 ↑\n−\n＋\n24, 64, 24\n思考与工具\n等待宿主记录\n展开","canvases":[[1,1,true],[256,256,false],[128,128,true],[1,1,true],[1,1,true],[1100,690,true],[80,48,false],[80,48,false]]}
+http 404 /atlas-animations.json
+http 404 /overlay/performance.json
+view3 200 {"title":"Minecraft 画面","body":"第一人称\n第三人称\n3D观战\n全屏\n背包 E\n夜视 自动\n音效 点击开启\n音乐 点击开启\n声音设置\n人物模型\n消息记录\n观察照片\n画质与特效\n简洁\n显示\n地表地图\n北 ↑\n−\n＋\n24, 64, 24\n思考与工具\n等待宿主记录\n展开决策记录（最近 0 条）\n画","canvases":[[1,1,true],[256,256,false],[128,128,true],[1,1,true],[1,1,true],[1100,690,true],[80,48,false],[80,48,false]]}

@@ -1,0 +1,5 @@
+ready { address: '127.0.0.1', family: 'IPv4', port: 25853 }
+newPlayer undefined
+spawned QA353CLI Vec3 { x: 23, y: 64, z: 3 }
+chat_message Managed QA 353
+end QA353CLI

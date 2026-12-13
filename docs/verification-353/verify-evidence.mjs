@@ -1,0 +1,61 @@
+/** Run with Node.js 24 inside the extracted evidence folder. No network. */
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const read=name=>readFileSync(new URL(name,import.meta.url),'utf8').replace(/^\uFEFF/,'');
+const json=name=>JSON.parse(read(name));
+const sdk='0.5.7-rc.160-preview.353';
+const dsh=json('dsh-cli-verified.json');
+assert.equal(dsh.coreVersion,sdk);
+assert.equal(dsh.managedCoreVersion,sdk);
+assert.ok(dsh.viewerIncluded&&dsh.sharedPhysicalCore);
+assert.equal(json('ordinary.json').managedCoreVersion,null);
+assert.equal(json('no-pack.json').serverPackVersion,null);
+const installed=json('paths.json');
+assert.ok(installed.managedOwn&&installed.distinct&&!installed.packLoaded);
+const runs=new Set();
+for (const f of ['managed-game.json','cli-game.json']) {
+ const r=json(f);
+ runs.add(r.run);
+ assert.equal(r.sdk,sdk);
+ assert.ok(!r.specialPackLoaded&&r.sameRun);
+ assert.equal(r.walk.terminal,'completed');
+ assert.equal(r.walk.proof.bodyRun,r.run);
+ const check=r.walk.proof.observations.checks[0];
+ assert.equal(check.kind,'reach_position');
+ assert.ok(check.dist<=check.radius);
+ assert.ok(Math.hypot(r.after.x-r.target[0],r.after.y-r.target[1],r.after.z-r.target[2])<=check.radius);
+ assert.equal(r.cancel.requested,'cancelling');
+ assert.equal(r.cancel.terminal,'cancelled');
+ assert.equal(r.cancel.steps.length,0);
+ for (const job of [r.walk,r.cancel]) {
+   const events=r.events.filter(e=>e.run===r.run&&e.id===job.id);
+   assert.equal(events[0].type,'minecraft.task_agent.accepted');
+   assert.equal(events.at(-1).type,'minecraft.task_agent.terminal');
+   assert.ok(events.at(-1).text.includes('"status":"'+job.terminal+'"'));
+ }
+ assert.equal(r.terminalNotices,2);
+ assert.ok(r.events.some(e=>e.type==='minecraft.method'&&e.id===r.script.id&&e.phase==='completed'));
+ assert.ok(r.events.some(e=>e.type==='minecraft.task'&&e.id===r.walk.steps[0].id&&e.phase==='completed'));
+ assert.ok(r.events.some(e=>e.type==='minecraft.chat'&&e.text.includes('Managed QA 353')));
+}
+assert.equal(runs.size,2);
+const logs=read('linux-recovery.txt').trim().split(/\r?\n/);
+const collect=prefix=>logs.filter(line=>line.includes(prefix)).map(line=>JSON.parse(line.split(prefix).at(-1)));
+const receipts=collect('native receipt ');
+assert.equal(new Set(receipts.map(r=>r.id)).size,12);
+assert.equal(receipts.filter(r=>r.phase==='completed'&&r.changed).length,3);
+assert.equal(receipts.filter(r=>r.phase==='blocked').length,9);
+const [candidate]=collect('isolated candidate ');
+assert.equal(candidate.adopted,false);
+assert.equal(candidate.trials,6);
+const [proof]=collect('isolated server proof ');
+assert.equal(proof.calls,4);
+const order=['training','candidate','field-test','verified','field-test','verified','adopted','reused','verified','negative','negative','withdrawn'];
+for (const event of proof.events) if(event===order[0])order.shift();
+assert.deepEqual(order,[]);
+const [resource]=collect('resource proof ');
+assert.deepEqual(resource.measured,{train:[0,1],holdout:[['acquire-block',0,1]]});
+assert.equal(resource.adopted,false);
+assert.equal((read('browser.txt').match(/1100,690,true/g)??[]).length,4);
+assert.equal(json('decision-fixture.json').results.filter(r=>r.rejected).length,4);
+console.log('Installation, two isolated game runs, recovery, withdrawal, resource gains, Viewer and mock decisions verified.');
