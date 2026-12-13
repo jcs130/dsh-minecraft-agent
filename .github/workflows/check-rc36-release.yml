@@ -1,0 +1,42 @@
+name: Test the public rc.34 to rc.36 upgrade
+on:
+  push:
+    branches: [release/rc36-managed]
+    paths: ['.github/workflows/check-rc36-release.yml']
+permissions:
+  contents: read
+jobs:
+  public:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Use the unmodified public rc.34 updater to check and download
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o old.tgz https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.34/jcs130-dsh-minecraft-agent-0.3.0-rc.34.tgz
+          echo '42c4788a78b772b91a294977e3371d3725d4830d05be438c9ab4ee077ccad53d  old.tgz' | sha256sum -c -
+          tar -xzf old.tgz package/lib/plugins/plugin-updater.mjs
+          node --input-type=module <<'NODE'
+          import {createPluginUpdater} from './package/lib/plugins/plugin-updater.mjs';
+          import {createHash} from 'node:crypto';
+          import {readFileSync} from 'node:fs';
+          import {strict as assert} from 'node:assert';
+          const updater = createPluginUpdater({directory:'test-upgrade',currentVersion:'0.3.0-rc.34'});
+          const state = await updater.install({channel:'prerelease'});
+          const {phase,error,currentVersion,latest,downloadedPath} = state;
+          console.log({phase,error,currentVersion,next:latest?.tag,sha:latest?.sha256Url,downloadedPath});
+          assert.equal(error,null);
+          assert.equal(latest.tag,'v0.3.0-rc.36');
+          assert.equal(latest.tarballName,'jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz');
+          assert.equal(latest.sha256Url,latest.tarballUrl+'.sha256');
+          assert.equal(phase,'manual-required'); // No active DSH manager in this isolated test.
+          const body = readFileSync(downloadedPath);
+          assert.equal(body.length,151232784);
+          const digest = createHash('sha256').update(body).digest('hex');
+          console.log('Public update SHA-256',digest);
+          assert.equal(digest,'c9e44ea6192c79bd9fbcb933c29f70575b2cdf83ee8d7585b0f0d76a1b1daa9f');
+          NODE
