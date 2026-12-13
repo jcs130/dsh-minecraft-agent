@@ -77,8 +77,10 @@ async function resourceCheck(config) {
     assert.equal(row.source.revision,revision);
     assert.ok(gate.eligible&&!gate.adopted);
     assert.equal(modelCalls,proposals);
-    const measured=[train,...holdout].map(c=>[c.caseId,c.baseline.measurements.gained,c.candidate.measurements.gained]);
-    assert.deepEqual(measured,[['acquire-dropped-item',0,1],['acquire-block',0,1]]);
+    const gains=c=>[c.baseline.measurements.gained,c.candidate.measurements.gained];
+    // The public result labels only holdout cases. The train slot is the first resource fixture.
+    const measured={train:gains(train),holdout:holdout.map(c=>[c.caseId,...gains(c)])};
+    assert.deepEqual(measured,{train:[0,1],holdout:[['acquire-block',0,1]]});
     console.log('resource proof',JSON.stringify({revision,measured,trials,modelCalls,adopted:gate.adopted}));
   } finally { await close(); }
 }
