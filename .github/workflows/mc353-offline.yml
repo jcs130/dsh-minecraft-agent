@@ -30,6 +30,7 @@ jobs:
           echo "HARNESS2_TEST_WORKER=$HARNESS2_TEST_WORKER" >> "$GITHUB_ENV"
           npm test
       - name: Verify the independent DSH experiment host with its own worker
+        if: success() || failure()
         run: |
           git init -q "$RUNNER_TEMP/lab"
           cd "$RUNNER_TEMP/lab"

@@ -67,7 +67,8 @@ try {
     return [Math.floor(p.x)+dx,Math.floor(p.y)+10,Math.floor(p.z)];
   };
   // Deliberately ask about unsupported heights in a fresh, empty flat world.
-  for(const dx of [5,7]) assert.equal(await move(target(dx)),'blocked');
+  // Use different sites, not repeated requests for a blocked target cluster.
+  for(const dx of [-6,-16]) assert.equal(await move(target(dx)),'blocked');
   await recovery.idle();
   const method=()=>recovery.snapshot().slots.height.method;
   assert.ok(method() && !method().adopted);
@@ -94,7 +95,7 @@ try {
   }
   await delay(600);
   await probe(9,'blocked');assert.equal(method().losses,1);
-  await probe(10,'blocked');assert.equal(method(),undefined);
+  await probe(-11,'blocked');assert.equal(method(),undefined);
   const events=recovery.snapshot().events.map(e=>e.event);
   assert.ok(events.includes('withdrawn'));
   console.log('isolated server proof',JSON.stringify({events,calls,receipts:receipts.size,model:'deterministic fixture'}));

@@ -55,7 +55,8 @@ test('lean tool profile drops rarely used tools and keeps constraints while drop
 test('event snapshot is bounded and receipts are capped for the model', () => {
   const events = Array.from({ length: 30 }, (_, i) => ({ cursor: i, ts: '2026-10-19T22:23:25.021+08:00', type: 'mymc.chat',
     text: 'MC_STATUS ' + '{"a":1}'.repeat(200), meta: { big: 'x'.repeat(1000) } }));
-  const out = compactEvents(events, 10, 200);
+  const out = compactEvents(events, 10, 200, 'Asia/Shanghai');
+  assert.equal(compactEvents(events, 10, 200, 'UTC')[0].at, '14:23:25');
   assert.equal(out.length, 10); assert.equal(out[0].cursor, 20); assert.equal(out[0].at, '22:23:25');
   assert.equal(out[0].meta, undefined); assert.ok(out[0].text.length <= 201);
   const capped = capBlocks([{ type: 'text', text: 'y'.repeat(5000) }, { type: 'image', data: '' }], 1500);
