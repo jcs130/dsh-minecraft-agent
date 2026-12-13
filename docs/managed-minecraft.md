@@ -2,10 +2,10 @@
 
 ## 从插件直接启用
 
-本分支的 0.3.0-rc.36 是构建候选。先按下方步骤打包。Desktop「插件 → 添加插件」可输入本次构建的 file: 绝对路径。CLI 使用独立测试 profile，在源码目录运行以下 PowerShell 命令。
+使用 Node.js 24。从 [GitHub 预发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.36)下载一体包和校验文件。[安装指南](../README-INSTALL.md)提供 Desktop、Web 与旧版升级步骤。在下载目录运行以下 PowerShell 命令可安装到独立测试 profile。
 
-    $bundle = (Resolve-Path ./out/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz).Path
-    Get-FileHash -Algorithm SHA256 $bundle
+    $bundle = (Resolve-Path ./jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz).Path
+    if ((Get-FileHash -Algorithm SHA256 $bundle).Hash -ne 'c9e44ea6192c79bd9fbcb933c29f70575b2cdf83ee8d7585b0f0d76a1b1daa9f') { throw 'SHA-256 mismatch' }
     dsh plugin --profile mc353 add "file:$bundle"
 
 在 DSH 的「Minecraft → 连接」填写服务器和账号，勾选「启用托管任务」，再点「保存并连接游戏」。已有角色先用「停止并配置」打开同一份设置。安装时由 DSH 获取常规公开依赖。

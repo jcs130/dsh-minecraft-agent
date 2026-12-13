@@ -1,18 +1,22 @@
 # DSH Minecraft Agent
 
-**rc.36 构建候选**使用 0.5.7-rc.160-preview.353。源码、直连和托管归档统一使用 GitHub Releases 上的核心。参见[安装与验包](docs/managed-minecraft.md)和[独立模型及 Harness² 配置](docs/harness2.md)。
+**[0.3.0-rc.36 GitHub 预发布](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.36)** · [下载一体包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.36/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.36/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz.sha256)
+
+Node.js 24。直连与托管均使用 `agent-mc-world@0.5.7-rc.160-preview.353`，内含 Viewer 和 Web Console。已有 rc.34 或 rc.35 可在插件内检查预发布更新。遇到 GitHub API 限流时可以[直接安装一体包](README-INSTALL.md)。npm 仍为旧版。参见[模型与 Harness² 配置](docs/harness2.md)和[发布前验收](docs/verification-353/README.md)。
 
 **角色卡（rc.31 起）**：人设、皮肤和长期记忆存成独立角色卡，与服务器账号分开保存；升级插件、重置会话或换服务器时选同一张卡即可延续同一个角色。支持导入导出及 SillyTavern V1/V2/V3 角色卡。[角色卡说明](docs/character-cards.md)
 
-**历史发行 rc.26**：统一消费核心 `0.5.7-rc.153` 与可选千灯纪包 `0.5.0-rc.49`，打包已合入主干的原生回执、任务恢复、历史读取取消，以及旅途中的缺粮观察和决策信号。人格、模型、个人记忆和持续目标继续由 DSH 持有；发行不启动或重载现役角色。下方旧候选及 rc.24 验收是历史记录；本次分发状态见[发布记录](docs/registry-release.md)。
+## 历史版本记录
+
+**rc.26** 使用核心 `0.5.7-rc.153` 与可选千灯纪包 `0.5.0-rc.49`，打包已合入主干的原生回执、任务恢复、历史读取取消，以及旅途中的缺粮观察和决策信号。人格、模型、个人记忆和持续目标继续由 DSH 持有；发行不启动或重载现役角色。下方旧候选及 rc.24 验收是历史记录；本次分发状态见[发布记录](docs/registry-release.md)。
 
 **2026-11-01 本地候选更新**：共享核心补齐长途移动中的缺粮观察与有实际位移的旅途决策机会；单独的普通聊天可以在赶路时发出。食物仍通过原执行器安全插入并续程，宿主不复制另一套自动进食或运动循环。候选未发布到 npm。
 
 **2026-10-28 开发更新**：连接页增加默认开启的「持续自主运行」，同一目标不再因累计 30 次调用或 40 轮停住；安全分段、无进展休整和恢复均保留原会话、目标与回执，手动暂停仍有效。见[持续运行说明](docs/continuous-autonomy.md)。共享核心 rc.115 候选同步上游并修复第一人称空洞、原版皮肤及护甲预览；正式依赖在公开包验收后切换，之前仍保持可安装的 rc.99。
 
-本轮按要求暂不发布 npm 或 GitHub Release，也不重载现役角色。源码和本地候选的验证记录见[本轮说明](docs/autonomy-viewer-20261028.md)；公开安装版本及正式依赖仍沿用下面的 rc.24 / rc.99。
+[2026-10-28 验收记录](docs/autonomy-viewer-20261028.md)保留当时的安装版本与验证范围。
 
-**[0.3.0-rc.24](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.24) 已发布到 [npm](https://www.npmjs.com/package/@jcs130/dsh-minecraft-agent)**，latest 指向 rc.24，精确依赖核心 **0.5.7-rc.99** 和可选千灯纪 **0.5.0-rc.24**。核心只读查询可与导航并行，批量消息读回、纠错和记忆去重保留原任务及证据语义。
+**[0.3.0-rc.24](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.24) 历史版本已发布到 [npm](https://www.npmjs.com/package/@jcs130/dsh-minecraft-agent)**，精确依赖核心 **0.5.7-rc.99** 和可选千灯纪 **0.5.0-rc.24**。核心只读查询可与导航并行，批量消息读回、纠错和记忆去重保留原任务及证据语义。
 
 两版未修改官方 DSH **0.2.1-rc.2 / rc.3** 均通过默认 pnpm 公开 registry 安装、主进程／Worker、**38 个 MCP 工具**和真实本地知识库查询；两版各 154 项通过、1 项可选跳过。匿名下载与已验收归档字节一致，见[npm 分发验收](docs/npm-publish-rc24.json)及[本版说明](docs/release-rc24.md)。
 
@@ -46,7 +50,7 @@
 
 ## 当前版本
 
-**0.3.0-rc.24 npm / GitHub 发行版** 精确消费核心 **0.5.7-rc.99** 与可选千灯纪 **0.5.0-rc.24**。npm latest 与自有市场入口均为 rc.24。主维护 Java 1.21.1，协议默认 auto；网页材质自动兼容，使用原始官方 DSH。发布、默认安装、原生 Desktop 画面与实服游玩分别留证。
+GitHub 预发布一体包为 **0.3.0-rc.36**，核心为 **0.5.7-rc.160-preview.353**。可选千灯纪包为 **0.5.0-rc.50-preview.110**。普通服务器选择 `none`。本次未更新 npm 和市场索引。
 
 新增可选的 [Harness² 练习接入](docs/harness2.md)，复用 DSH 内置模型路由；默认关闭。显式配置后通过 mc_practice 比较原版、候选及留出场景，结果进入核心的方法库和现有游戏记忆，不自动采用或恢复线上 Agent。
 
@@ -77,7 +81,7 @@
 
 ## 开发
 
-精确依赖已公开，开发使用 `npm ci`、`npm run build`、`npm test`。锁文件保留 registry SemVer 地址与归档完整性，不引入 Git/URL 子依赖。构建生成薄适配器及 DSH 浏览器入口；通用页面、渲染和控制由核心消费的 mc-visual-console 提供。回归包括真实 DSH Session API、模型请求与取消、回合、动作归因、会话面板绑定、暂停持久化、原始官方 DSH 主进程/Worker 加载，以及旧版修复工具的回滚。`MC_DSH_PROFILE` 可将 stock fixture 指向隔离的真实安装 profile，`DSH_RUNTIME` 用于其他宿主 API 测试的外置安装。
+精确依赖已公开，开发使用 `npm ci`、`npm run build`、`npm test`。锁文件固定核心与可选资料包的 GitHub Release 地址及归档完整性。构建生成薄适配器及 DSH 浏览器入口；通用页面、渲染和控制由核心消费的 mc-visual-console 提供。回归包括真实 DSH Session API、模型请求与取消、回合、动作归因、会话面板绑定、暂停持久化、原始官方 DSH 主进程/Worker 加载，以及旧版修复工具的回滚。`MC_DSH_PROFILE` 可将 stock fixture 指向隔离的真实安装 profile，`DSH_RUNTIME` 用于其他宿主 API 测试的外置安装。
 
 主模型工具动作携带真实 session/turn/step 的 `system2` 归因；不把规则动作或影子建议冒充学习策略采用。状态文件显示实际安装的核心和适配器版本、请求的思考等级；流耗时与首字延迟不等于引擎执行耗时。
 

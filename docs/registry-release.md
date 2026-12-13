@@ -1,6 +1,18 @@
 # Registry 分发记录
 
-## rc.26：本批发行
+## rc.36 GitHub 预发布
+
+[发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.36) · [一体包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.36/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.36/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz.sha256) · [安装及升级](../README-INSTALL.md)
+
+源码固定在 [1b0c87e](https://github.com/jcs130/dsh-minecraft-agent/commit/1b0c87e16de950f02d07d30827601cf4c1073088)。直连和托管核心均为 `0.5.7-rc.160-preview.353`。一体包内含 Viewer、Web Console 和可选资料包。SHA-256 为 `c9e44ea6192c79bd9fbcb933c29f70575b2cdf83ee8d7585b0f0d76a1b1daa9f`。
+
+[GitHub Actions 重建与发布](https://github.com/jcs130/dsh-minecraft-agent/actions/runs/49125387310)使用 Node.js 24.23.0 和 npm 11.6.2。云端包与本机验收包的 SHA-256 一致。[原版 rc.34 更新器验证](https://github.com/jcs130/dsh-minecraft-agent/actions/runs/49125903647)从公开 API 找到 rc.36，成功下载一体包并校验 SHA-256。该检查没有挂载运行中的 DSH 插件管理器，故只验证到下载完成。
+
+Windows 上使用 DSH 0.2.2-rc.5，在两个独立 web profile 中分别从 rc.34 升级。通过本地校验后的一体包安装用时约 7.7 秒，直接使用 GitHub 下载链接重试后用时约 102 秒。直连和托管均加载 preview.353，Viewer 校验通过，官方加载器和 Worker 成功启动，离线检查枚举出 51 个 MCP 工具，IPC 和游戏记忆测试通过。这次安装验证没有连接外部模型或游戏服。
+
+[发布前记录](verification-353/README.md)保留原始测试条件。本次只发布 GitHub 预发布版，npm 与市场索引不变。
+
+## rc.26 历史发行
 
 精确消费已公开的核心 rc.153 和可选服务器包 rc.49；来源、改动与构建时验收边界见[本版说明](release-rc26.md)。最终 npm 与官方 profile 分发结果单独记录，现役角色不随发行重载。下方 rc.24 及旧候选为历史检查点。
 
