@@ -22,7 +22,8 @@ const options = { ...require(join(source, 'config/default-settings.json')), vers
   gameMode:0, worldFolder:false, generation:{name:'superflat',options:{middleThickness:62}} };
 const server = require(source).createMCServer(options);
 let body, recovery, calls=0;
-const receipts = new Map();
+// Method and task counters can have the same epoch and local ID.
+const receipts = new Map(), methods = new Map();
 
 // Exercise the actual DSH mc_practice entry with a validated, saved SDK method.
 // Only syntax validation and library reads/writes touch the original client.
@@ -32,8 +33,8 @@ async function resourceCheck(config) {
   const code='return (await mc.state()).snapshot.position;';
   const validation=await body.call('mc_script',{name:methodId,code,validate:true});
   const validationRunId=validation.execution.evidence.localId;
-  for(let i=0;i<100&&!receipts.has(validation.execution.id);i++) await delay(100);
-  assert.equal(receipts.get(validation.execution.id)?.phase,'validated');
+  for(let i=0;i<100&&!methods.has(validation.execution.id);i++) await delay(100);
+  assert.equal(methods.get(validation.execution.id)?.phase,'validated');
   const saved=await body.call('mc_script',{library:{op:'save',id:methodId,code,parent:null,
     description:'Inspect the local fixture',conditions:['Only in isolated trials'],validationRunId}});
   const {revision}=JSON.parse(saved.text).reference;
@@ -103,7 +104,9 @@ try {
     }}});
   body = new MinecraftAgentClient({cfg, dataDir, agentName:cfg.username, log:nullLogger(),autoAcknowledgeBarriers:true,
     eventObservers:[recovery.observe,e=>{
-      if (['minecraft.task','minecraft.method'].includes(e.type) && e.execution?.terminal) receipts.set(e.execution.id,e.execution);
+      if (!e.execution?.terminal) return;
+      if (e.type==='minecraft.task') receipts.set(e.execution.id,e.execution);
+      if (e.type==='minecraft.method') methods.set(e.execution.id,e.execution);
     }]});
   await body.connect();
   for(let i=0;i<100&&!body.status().connection?.ready;i++) await delay(250);
