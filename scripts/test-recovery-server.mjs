@@ -82,9 +82,10 @@ try {
     assert.equal(advice?.probe.applied,'horizontal');
     assert.equal(await move([x,z]),expected);
   }
-  await probe(6,'completed');assert.equal(method().wins,1);
-  await probe(7,'completed');assert.equal(method().adopted,true);
-  await probe(8,'completed');
+  // The cluster follows each blocked target within eight blocks. Allow for the two-block landing radius.
+  await probe(12,'completed');assert.equal(method().wins,1);
+  await probe(13,'completed');assert.equal(method().adopted,true);
+  await probe(14,'completed');
   assert.ok(recovery.snapshot().events.some(e=>e.event==='reused'));
   // Change this disposable server's terrain to make both subsequent routes unavailable.
   // The server adds an enclosure in empty space. No client digging or block placement.
@@ -94,8 +95,8 @@ try {
       new Vec3(Math.floor(p.x)+x,Math.floor(p.y)+h,Math.floor(p.z)+z),server.registry.blocksByName.bedrock.minStateId);
   }
   await delay(600);
-  await probe(9,'blocked');assert.equal(method().losses,1);
-  await probe(-11,'blocked');assert.equal(method(),undefined);
+  await probe(13,'blocked');assert.equal(method().losses,1);
+  await probe(-12,'blocked');assert.equal(method(),undefined);
   const events=recovery.snapshot().events.map(e=>e.event);
   assert.ok(events.includes('withdrawn'));
   console.log('isolated server proof',JSON.stringify({events,calls,receipts:receipts.size,model:'deterministic fixture'}));
