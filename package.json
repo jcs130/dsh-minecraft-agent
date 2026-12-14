@@ -143,6 +143,7 @@
     "bin/repair-dsh.mjs",
     "lib/plugins/dsh-compat.mjs",
     "docs/DSH-COMPAT.md",
+    "docs/body-adapter.md",
     "lib/plugins/dsh-native-streams.mjs",
     "lib/plugins/qiandengji-access.mjs",
     "lib/plugins/quick-setup.mjs",

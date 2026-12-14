@@ -187,6 +187,18 @@ test('fallback movement detector and compact schema match the core when availabl
   for (let i = 0; i < 9; i++) { const steps = [{ skill: 'goto', at: [i * 5 % 20, 67, i * 3 % 15] }]; assert.deepEqual(a.record(steps), b.record(steps)); }
 });
 
+test('standalone public chat shares the body and step budget without charging whispers or receipt checks', () => {
+  const guard = new ChatGuard({ maxPublicLines: 1, minIntervalMs: 0 });
+  assert.equal(guard.check('mymc_chat', { text: 'hello', proactive: true }), null);
+  assert.match(guard.check('mc_chat', { text: 'again' }), /上限/);
+  assert.match(guard.check('mc_body', { op: 'act', verb: 'chat', text: 'again' }), /上限/);
+  assert.match(guard.check('mymc_do', { steps: [{ skill: 'chat', text: 'again' }] }), /上限/);
+  assert.equal(guard.check('mc_chat', { text: 'hi', to: 'peer' }), null);
+  assert.equal(guard.check('mymc_chat', { text: 'hi', reply: true }), null);
+  assert.equal(guard.check('mymc_voice', { action: 'status', requestId: 'original' }), null);
+  assert.equal(guard.sent, 1);
+});
+
 test('chat guard refunds a line whose call was rejected', async () => {
   const { ChatGuard } = await import('../src/harness-budget.mjs');
   let t = 0; const g = new ChatGuard({ maxPublicLines: 4, minIntervalMs: 20000 }, () => t);

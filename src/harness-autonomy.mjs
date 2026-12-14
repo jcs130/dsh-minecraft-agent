@@ -7,56 +7,75 @@ export class CoreGoalAdvice {
   // Pause or goal replacement cannot settle an outstanding action in this body run.
   isPendingBody(receipt) {
     return !!this.pendingBody && receipt?.kind === 'task' && (!this.pendingBody.id || this.pendingBody.id === receipt.id)
-      && this.pendingBody.requestId === receipt.evidence?.requestId;
+      && (this.pendingBody.wireId ?? this.pendingBody.requestId) === receipt.evidence?.requestId;
   }
 
-  trackBody(execution, receipt, submitted = false) {
-    const prior = this.pendingBody;
-    if (prior && (prior.run !== execution?.run || prior.generation !== execution?.generation))
-      this.pendingBody = undefined;
-    if (!execution || receipt?.kind !== 'task') return;
+  trackBody(execution, receipt, submitted = false, lookup) {
+    if (receipt?.kind !== 'task' || !receipt.id) return false;
     const { requestId, status } = receipt.evidence ?? {};
-    if (!requestId || !receipt.id) return;
+    if (!requestId) return false;
     const pending = this.pendingBody;
-    if (pending && !this.isPendingBody(receipt)) return;
-    if (receipt.terminal && status && status !== 'unknown' && status !== 'accepted') {
+    // An MCP request ID may be encoded by the SDK before reaching a body.
+    // Bind that alias only from an explicit original-ID lookup with matching
+    // SDK task evidence. Do not derive transport IDs or adopt another write.
+    if (pending) {
+      if (!execution?.run || execution.run !== pending.run || submitted) return false;
+      const originalRead = lookup?.id === pending.requestId;
+      if (lookup?.id && !originalRead && lookup.id !== pending.wireId) return false;
+      if (!this.isPendingBody(receipt) && !(originalRead && !pending.id
+        && lookup.data?.requestId === requestId && lookup.data.status === status
+        && lookup.data.terminal === receipt.terminal && lookup.data.retryAllowed === false)) return false;
+      if (!pending.id && pending.generation !== execution.generation && !originalRead) return false;
+    }
+    if (receipt.terminal === true && ['completed', 'failed', 'rejected', 'unsupported', 'blocked_by_safety'].includes(status)) {
       this.pendingBody = undefined;
     } else if ((submitted || pending) && (status === 'unknown' || status === 'accepted')) {
-      this.pendingBody = { run: execution.run, generation: execution.generation, id: receipt.id,
-        requestId, unknown: status === 'unknown' || !!pending?.unknown };
-    }
+      this.pendingBody = { run: pending?.run ?? execution?.run, generation: pending?.generation ?? execution?.generation,
+        id: receipt.id, requestId: pending?.requestId ?? requestId, wireId: requestId,
+        unknown: status === 'unknown' || !!pending?.unknown };
+    } else return false;
+    return !!pending;
   }
 
   scope(goal, execution, ready) {
-    this.trackBody(execution);
+    // Rebuilding presentation state must never settle an outstanding write.
     const key = ready && goal?.phase === 'active' && goal.activation === 'armed' &&
       execution?.phase === 'started' && JSON.stringify([goal.id, execution.run, execution.generation]);
     if (!key) { this.state = undefined; return; }
     const { ActivityPlanner, AutonomyRecoveryPolicy, IdleReadinessWakePolicy } = this.core;
     if (this.state?.key !== key) this.state = {
-      key, turn: 0, planner: ActivityPlanner && new ActivityPlanner(),
+      key, turn: 0, heldMs: 0, planner: ActivityPlanner && new ActivityPlanner(),
       recovery: AutonomyRecoveryPolicy && new AutonomyRecoveryPolicy(),
       idle: IdleReadinessWakePolicy && new IdleReadinessWakePolicy(),
     };
     return this.state;
   }
 
+  resetIdle(state) {
+    state.idle?.reset();
+    state.heldMs = 0;
+    state.cue = undefined;
+    state.wake = undefined;
+  }
+
   observe(frame, name, args, result, read) {
+    let checkedPending = false;
     if (name.endsWith('_body')) {
-      this.trackBody(frame.execution, result.execution, args.op === 'act');
+      if (args.op === 'act' || args.op === 'result') {
+        checkedPending = this.trackBody(frame.execution, result.execution, args.op === 'act',
+          args.op === 'result' ? { id: args.requestId, data: result.data } : undefined);
+      }
       // HarnessBridge can lose the MCP acknowledgement before learning a task id.
       // Keep the original request for reconciliation, never infer success or replay.
-      if (!this.pendingBody && frame.execution && ['act', 'stop'].includes(args.op)
+      if (!this.pendingBody && ['act', 'stop'].includes(args.op)
         && result.data?.status === 'unknown' && result.data.retryAllowed === false && result.data.requestId)
-        this.pendingBody = { run: frame.execution.run, generation: frame.execution.generation,
+        this.pendingBody = { run: frame.execution?.run, generation: frame.execution?.generation,
           requestId: result.data.requestId, unknown: true };
     }
     const state = this.scope(frame.goal, frame.execution, frame.ready);
-    if (!state) return;
-    state.wake = undefined;
-    if (this.core.acceptedIdleWork?.(name, args, result)) {
-      state.idle?.reset();
-      state.cue = undefined;
+    if (!state) return checkedPending;
+    if (this.busy(frame) || this.core.acceptedIdleWork?.(name, args, result)) {
+      this.resetIdle(state);
     }
     const receipt = result.execution;
     if (name.endsWith('_body') && receipt?.kind === 'task') {
@@ -68,6 +87,7 @@ export class CoreGoalAdvice {
     } else if (read?.knownIdle && !read.newInformation) {
       state.signal = { kind: 'read', fingerprint: read.selectorHash };
     } else state.signal = { kind: 'interrupted' };
+    return checkedPending;
   }
 
   busy({ execution, barrier, managedPending }) {
@@ -83,19 +103,26 @@ export class CoreGoalAdvice {
     }
     if (!state) return;
     const busy = this.busy(frame);
-    if (busy || events.some(event => this.core.idleTaskEffect?.(event))) {
-      state.idle?.reset();
-      state.cue = undefined;
+    if (busy || events.some(event => this.core.idleTaskEffect?.(event))
+      || state.wake && (state.wake.revision !== goal.revision || state.wake.execution !== execution.revision)) {
+      this.resetIdle(state);
       state.correction = undefined;
     }
-    const cue = state.idle?.sample({ nowMs, ready, busy });
-    state.cue = cue ?? state.cue;
-    state.wake = !endTurn && cue ? { cue, revision: goal.revision, execution: execution.revision } : undefined;
+    // DSH can be busy when the SDK issues its one initial/retry cue. Keep it
+    // until host admission or a real wake consumes it. A turn boundary may
+    // sample readiness but must never schedule the next turn itself.
+    const cue = !state.wake && state.idle?.sample({ nowMs: nowMs - state.heldMs, ready, busy });
+    if (cue) {
+      state.cue = cue;
+      state.wake = { cue, atMs: nowMs, revision: goal.revision, execution: execution.revision };
+    }
+    state.atBoundary = endTurn;
     const work = this.core.currentIdleWork?.(facts, nowMs);
     const stage = work?.goal;
     const progress = stage && stage.total > 0 ? { progress: stage.completed, target: stage.total } : {};
     state.activity = state.planner?.plan({
-      nowMs, ready, busy, unknownRequestId: this.pendingBody?.unknown ? this.pendingBody.requestId : undefined,
+      nowMs, ready, busy, unknownRequestId: this.pendingBody?.unknown && this.pendingBody.run === execution.run
+        ? this.pendingBody.requestId : undefined,
       goal: { id: goal.id + '/' + (stage?.slot ?? 'host'), ...progress, blocked: !!work?.blockedBuild },
       // Only the already armed goal and inspection of host-held facts are authorized.
       options: [{ id: 'goal', kind: 'resume', available: true },
@@ -115,16 +142,23 @@ export class CoreGoalAdvice {
   takeIdleCue(frame) {
     const state = this.scope(frame.goal, frame.execution, frame.ready);
     const wake = state?.wake;
-    if (!wake) return;
+    if (!wake || state.atBoundary) return;
+    if (this.busy(frame) || wake.revision !== frame.goal.revision || wake.execution !== frame.execution.revision)
+      return this.resetIdle(state);
     state.wake = undefined;
-    if (!this.busy(frame) && wake.revision === frame.goal.revision && wake.execution === frame.execution.revision)
-      return wake.cue;
+    // The SDK owns retry timing. Exclude time that a cue spent waiting for
+    // the host, so a long turn cannot cause two notices on consecutive polls.
+    state.heldMs += Math.max(0, (frame.nowMs ?? Date.now()) - wake.atMs);
+    return wake.cue;
   }
 
   snapshot({ goal, execution, ready }) {
     const state = this.scope(goal, execution, ready);
+    const pending = this.pendingBody?.run === execution?.run ? this.pendingBody : undefined;
     if (state) return { activity: state.activity, recovery: state.correction ?? undefined,
-      originalRequestId: this.pendingBody?.requestId, idleCue: state.cue };
+      originalRequestId: pending?.generation === execution.generation ? pending?.requestId : undefined,
+      ...(pending && pending.generation !== execution.generation ? { priorBodyRequestId: pending.requestId } : {}),
+      idleCue: state.cue };
   }
 }
 
@@ -157,17 +191,18 @@ export class AutonomousWake {
     this.objective = config.goal?.trim();
     this.enabled = config.autonomousWake === true && continuation.policy.continuous && !!this.objective;
     Object.assign(this, { sessionId, continuation, advice, createMessage });
-    this.stats = { enabled: this.enabled, sent: 0 };
+    this.maxTokens = new MaxTokenRecovery(this, config.recoverMaxTokens === true && this.enabled);
+    this.stats = { enabled: this.enabled, sent: 0, maxTokens: this.maxTokens.stats };
   }
   bind(goal) {
     this.goalId = this.enabled && goal?.objective?.trim() === this.objective ? goal.id : undefined;
   }
-  suspend() { this.epoch++; this.goalId = undefined; this.notice = undefined; }
-  eligible(frame) {
+  suspend() { this.epoch++; this.goalId = undefined; this.notice = undefined; this.maxTokens.cancel(); }
+  eligible(frame, activation = 'armed') {
     const { agent, agents, goal, execution, ready, blocked } = frame;
     if (!this.goalId || !ready || blocked || this.continuation.hold || !this.continuation.owns(goal)
       || goal.id !== this.goalId || goal.objective?.trim() !== this.objective
-      || goal.phase !== 'active' || goal.activation !== 'armed' || goal.roundsStarted >= goal.maxGoalRounds
+      || goal.phase !== 'active' || goal.activation !== activation || goal.roundsStarted >= goal.maxGoalRounds
       || !Number.isSafeInteger(goal.revision) || !execution?.run || !Number.isSafeInteger(execution.generation)
       || execution.phase !== 'started' || this.advice.busy(frame)) return false;
     return agent?.id === this.sessionId && agent.session.id === this.sessionId &&
@@ -175,10 +210,11 @@ export class AutonomousWake {
       !agents.list().some(child => child.status !== 'idle' && agents.isOwnedBy(child.id, agent));
   }
   poll(frame) {
-    const cue = this.advice.takeIdleCue(frame);
     const { agent, goal, execution } = frame;
-    if (!['initial', 'retry'].includes(cue) || agent?.status !== 'idle'
+    if (agent?.status !== 'idle'
       || agent.inbox?.nextStep?.length !== 0 || agent.inbox?.nextTurn?.length !== 0 || !this.eligible(frame)) return false;
+    const cue = this.advice.takeIdleCue(frame);
+    if (!['initial', 'retry'].includes(cue)) return false;
     const message = this.createMessage({
       source: { kind: 'mc-autonomy', form: 'notice', summary: 'Minecraft idle readiness ' + cue },
       content: [{ type: 'text', text: '宿主空闲提示。仅按已授权的当前目标核对现场、在途任务和原始回执。没有新的玩家指令，未确认的动作不得重发。' }],
@@ -199,6 +235,105 @@ export class AutonomousWake {
       && notice.revision === frame.goal.revision && notice.run === frame.execution.run
       && notice.generation === frame.execution.generation && notice.executionRevision === frame.execution.revision;
   }
+}
+
+/** A single native resume per live mount. No persisted disarm, clock alone or
+ * historical lastTurn grants this permission. The native driver disarms during
+ * the committed turn/end notification, which may reach us in either order. */
+class MaxTokenRecovery {
+  constructor(wake, enabled) {
+    this.wake = wake;
+    this.stats = { enabled, attempts: 0, state: enabled ? 'idle' : 'disabled' };
+  }
+  cancel(state = 'cancelled') {
+    if (this.proof?.due) this.stats.state = state;
+    this.proof = undefined;
+    delete this.stats.nextAt;
+  }
+  enter({ agent, turn, step, messages, signal }, readFrame) {
+    this.cancel();
+    if (!this.stats.enabled || this.stats.attempts || step !== 1 || signal?.aborted || messages?.length !== 1) return;
+    const frame = readFrame(), { goal, execution } = frame, [message] = messages;
+    if (agent !== frame.agent || !this.wake.eligible(frame) ||
+      execution.protocol !== 'agent-mc-execution-state/v1' || execution.scope !== 'runtime-receipts' || !execution.revision) return;
+    const source = message.source;
+    if (!(source?.kind === 'goal' && source.goalId === goal.id && source.revision === goal.revision
+      && source.round === goal.roundsStarted + 1 || source?.kind === 'mc-autonomy' && message.id === this.wake.notice?.id)) return;
+    this.proof = { agent, session: agent.session, turn, signal, id: goal.id, revision: goal.revision,
+      run: execution.run, generation: execution.generation, executionRevision: execution.revision };
+  }
+  activation(goal) {
+    const p = this.proof;
+    if (!p) return;
+    const last = p.session.eventAt?.(p.session.seq - 1);
+    if (goal?.activation !== 'disarmed' || goal.id !== p.id || goal.revision !== p.revision ||
+      last?.type !== 'turn/end' || last.data.turn !== p.turn || last.data.reason?.kind !== 'max-tokens')
+      return this.cancel();
+    p.disarmSeq = last.seq;
+  }
+  ended(session, event, now = this.wake.continuation.now()) {
+    const p = this.proof;
+    if (event.data.reason?.kind !== 'max-tokens') { this.cancel(); return false; }
+    if (!this.stats.enabled) return false;
+    if (!p || p.session !== session || p.turn !== event.data.turn || p.signal?.aborted || p.due || this.stats.attempts) {
+      this.stats.state = this.stats.attempts ? 'exhausted' : 'ineligible';
+      return false;
+    }
+    p.endSeq = event.seq;
+    p.due = now + 30_000;
+    Object.assign(this.stats, { state: 'cooldown', turn: p.turn, nextAt: new Date(p.due).toISOString() });
+    return true;
+  }
+  async resume({ goals, agent, flush, ready }, readFrame) {
+    const p = this.proof;
+    if (!p?.due || this.stats.attempts) return false;
+    const valid = () => {
+      const frame = readFrame(), { goal, execution } = frame;
+      return this.proof === p && ready() && !p.signal?.aborted && agent === p.agent && agent === frame.agent &&
+        agent.session === p.session && Number.isSafeInteger(p.endSeq) && p.disarmSeq === p.endSeq &&
+        p.session.seq === p.endSeq + 1 && agent.status === 'idle' && agent.inbox?.nextTurn?.length === 0 &&
+        agent.inbox?.nextStep?.length === 0 && this.wake.eligible(frame, 'disarmed') &&
+        goal.id === p.id && goal.revision === p.revision && execution.run === p.run &&
+        execution.generation === p.generation && execution.revision === p.executionRevision &&
+        this.wake.continuation.now() <= p.due + 30_000;
+    };
+    if (!valid()) { this.cancel('ineligible'); return false; }
+    if (this.wake.continuation.now() < p.due) return false;
+    // Spend before I/O. A failed checkpoint cannot schedule another attempt.
+    this.stats.attempts++;
+    try {
+      await flush();
+      if (!valid()) { this.cancel(); return false; }
+      this.cancel('resuming');
+      goals.resume(agent, { id: p.id, revision: p.revision });
+      await flush();
+      if (this.stats.state === 'resuming') this.stats.state = 'resumed';
+      return true;
+    } catch (error) { this.cancel(); this.stats.state = 'failed'; throw error; }
+  }
+}
+
+/** Recheck host ownership, pending work and the very same execution snapshot
+ * before extending/resuming a native window, including after a durable flush.
+ * An event buffered against a disarmed rest is intentionally not an admission.
+ * The event inbox cannot hand it to DSH until the owned hold has resumed. */
+export function continuationGate({ sessionId, read, advice, eventWake }) {
+  let first;
+  return () => {
+    if (eventWake) return false;
+    const frame = read(), { agent, agents, execution, goal, ready, blocked } = frame;
+    if (!ready || blocked || !goal || !agent || agent.id !== sessionId || agent.session?.id !== sessionId
+      || agent.status !== 'idle' || agents.get(sessionId) !== agent || !agents.roots?.().includes(agent)
+      || agent.inbox?.nextStep?.length !== 0 || agent.inbox?.nextTurn?.length !== 0
+      || agents.list().some(child => child.status !== 'idle' && agents.isOwnedBy(child.id, agent))
+      || execution?.phase !== 'started' || !execution.run || !Number.isSafeInteger(execution.generation)
+      || !execution.revision || advice.busy(frame)) return false;
+    first ??= { agent, session: agent.session, goalId: goal.id,
+      run: execution.run, generation: execution.generation, revision: execution.revision };
+    return first.agent === agent && first.session === agent.session && first.goalId === goal.id
+      && first.run === execution.run && first.generation === execution.generation
+      && first.revision === execution.revision;
+  };
 }
 
 /** Same goal/session; extend native finite windows, never reset cumulative rounds.
@@ -256,7 +391,7 @@ export class AutonomousContinuation {
     return after?.phase === 'active' && after?.activation === 'armed';
   }
   admitted(turn) { if (this.turn !== turn) { this.turn = turn; this.steps = 0; } this.steps++; }
-  async tick({ goals, agent, flush, ready = () => true, beforeResume = () => {} }) {
+  async tick({ goals, agent, flush, ready = () => true, beforeResume = () => {}, recoverDisarmed }) {
     if (!ready() || agent.status !== 'idle') return false;
     let goal = goals.get(agent);
     if (!this.owns(goal)) return false;
@@ -270,6 +405,8 @@ export class AutonomousContinuation {
     }
     const limited = goal.phase === 'blocked' && goal.blockedReason?.code === 'round-limit';
     const held = this.hold && goal.phase === 'active' && goal.activation === 'disarmed';
+    if (!held && goal.phase === 'active' && goal.activation === 'disarmed' && recoverDisarmed)
+      return recoverDisarmed({ goals, agent, flush, ready });
     if (held && this.now() < this.hold.notBefore) return false;
     if (!limited && !held && !(goal.phase === 'active' && goal.activation === 'armed')) return false;
     if (goal.roundsStarted + 1 >= goal.maxGoalRounds) {

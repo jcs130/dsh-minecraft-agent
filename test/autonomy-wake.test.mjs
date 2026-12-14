@@ -126,10 +126,29 @@ test('real events, active work and changed ownership take precedence even after 
     assert.deepEqual(f.sent, []);
   }
   const f = fixture();
-  f.sample(90_000); // A real inbox notification consumed this poll.
+  f.sample(90_000);
+  f.advice.takeIdleCue(f.frame); // An actual event notification won this poll.
   assert.equal(f.poll(91_000), false);
   f.sample(270_000, { endTurn: true });
   assert.equal(f.wake.poll(f.frame), false);
+});
+
+test('a busy turn ending at either SDK deadline leaves one notice for the next eligible poll', () => {
+  for (const endFirst of [true, false]) {
+    const f = fixture();
+    for (const due of [90_000, 270_000]) {
+      f.agent.status = 'running';
+      if (endFirst) f.sample(due, { endTurn: true });
+      assert.equal(f.poll(due), false);
+      if (!endFirst) f.sample(due, { endTurn: true });
+      f.agent.status = 'idle';
+      assert.equal(f.poll(due + 1_000), true);
+      assert.equal(f.wake.poll(f.frame), false);
+    }
+    assert.equal(f.poll(900_000), false);
+    assert.deepEqual(f.sent.map(message => message.source.summary),
+      ['Minecraft idle readiness initial', 'Minecraft idle readiness retry']);
+  }
 });
 
 test('a late pause or cancellation fences only the claimed autonomous notice, never an owner message', () => {
@@ -192,4 +211,125 @@ test('managed delivery remains busy between calls and while a terminal acknowled
     await delivery.close();
     await rm(dataDir, { recursive: true, force: true });
   }
+});
+
+function tokenFixture(options = {}, payload = {}) {
+  const f = fixture({ recoverMaxTokens: true, ...options });
+  const { wake, frame, agent, goal, continuation } = f;
+  const max = wake.maxTokens;
+  continuation.now = () => frame.nowMs;
+  Object.assign(f.execution, { protocol: 'agent-mc-execution-state/v1', scope: 'runtime-receipts' });
+  frame.barrier = null;
+  const controller = new AbortController();
+  const calls = [];
+  const ports = { agent, ready: () => frame.ready, flush: async () => { calls.push('flush'); },
+    recoverDisarmed: p => max.resume(p, () => frame),
+    goals: { get: () => goal, resume(a, ref) {
+      assert.equal(a, agent);
+      assert.deepEqual(ref, { id: goal.id, revision: goal.revision });
+      calls.push('resume'); goal.activation = 'armed'; goal.revision++;
+    } } };
+  const enter = () => max.enter({ agent, turn: 1, step: 1, signal: controller.signal,
+    messages: [{ source: { kind: 'goal', goalId: goal.id, revision: goal.revision, round: goal.roundsStarted + 1 } }],
+    ...payload }, () => frame);
+  enter();
+  const end = (kind = 'max-tokens', disarm = true) => {
+    const event = { seq: 21, type: 'turn/end', data: { turn: 1, reason: { kind } } };
+    agent.session.seq = 22;
+    agent.session.eventAt = seq => seq === 21 ? event : undefined;
+    goal.activation = 'disarmed';
+    if (disarm) max.activation(goal);
+    return max.ended(agent.session, event);
+  };
+  return { ...f, max, calls, controller, ports, enter, end,
+    tick: (time = 30_000) => { frame.nowMs = time; return continuation.tick(ports); } };
+}
+
+test('only an opted-in max-tokens end and matching live disarm can restart the native goal once', async () => {
+  const f = tokenFixture();
+  assert.equal(f.end(), true);
+  assert.equal(await f.tick(29_999), false);
+  assert.equal(await f.tick(), true);
+  assert.deepEqual(f.calls, ['flush', 'resume', 'flush']);
+  assert.deepEqual(f.sent, []);
+  assert.equal(f.max.stats.state, 'resumed');
+  f.enter();
+  assert.equal(f.end(), false);
+  assert.equal(f.max.stats.state, 'exhausted');
+  assert.equal(await f.tick(60_000), false);
+  assert.equal(f.max.stats.attempts, 1);
+});
+
+test('max-tokens never authorizes an arbitrary disarm, another owner, an aborted turn, or an expired retry', async () => {
+  const fixtures = [
+    tokenFixture({ recoverMaxTokens: undefined }), tokenFixture({ autonomousWake: false }),
+    tokenFixture({ autonomy: { mode: 'bounded' } }), tokenFixture({}, { step: 2 }),
+    tokenFixture({}, { messages: [{ source: { kind: 'user' } }] }),
+  ];
+  for (const f of fixtures) { assert.equal(f.end(), false); assert.equal(await f.tick(), false); }
+  for (const kind of ['aborted', 'error', 'cancelled', 'completed', 'blocked']) {
+    const f = tokenFixture(); assert.equal(f.end(kind), false); assert.equal(await f.tick(), false);
+  }
+  const manual = tokenFixture(); manual.end('max-tokens', false); assert.equal(await manual.tick(), false);
+  const expired = tokenFixture(); expired.end(); assert.equal(await expired.tick(60_001), false);
+  const other = tokenFixture(); other.goal.activation = 'disarmed'; assert.equal(await other.tick(), false);
+});
+
+test('max-tokens recovery rechecks authority and real receipts after the durability checkpoint', async () => {
+  for (const change of [
+    f => f.controller.abort(), f => f.wake.suspend(), f => { f.frame.ready = false; },
+    f => { f.goal.phase = 'paused'; }, f => { f.goal.revision++; }, f => { f.goal.id = 'replacement'; },
+    f => { f.agent.session.seq++; }, f => { f.agent.inbox.nextTurn.push({}); },
+    f => { f.execution.generation++; }, f => { f.execution.revision = 'changed'; },
+    f => { f.frame.barrier = 'unresolved'; }, f => { f.frame.managedPending = true; },
+    f => { f.advice.pendingBody = { unknown: true, requestId: 'wire-id' }; },
+    ...['activeCount', 'detachedCount', 'pendingCalls', 'pendingTactics'].map(key => f => { f.execution[key]++; }),
+  ]) {
+    const f = tokenFixture();
+    assert.equal(f.end(), true);
+    f.ports.flush = async () => change(f);
+    assert.equal(await f.tick(), false, String(change));
+    assert.deepEqual(f.calls, []);
+  }
+});
+
+test('the installed DSH driver disarms on max-tokens and is the sole producer of the next goal round', async () => {
+  const f = tokenFixture(), root = new Context(), agents = new Map(), queued = [];
+  const services = await root.plugin({ name: 'native-truncation', apply(ctx) {
+    ctx.provide('agents', { get: id => agents.get(id), list: () => [...agents.values()],
+      withoutInitiator: callback => callback(), currentInitiator: () => undefined });
+    new SessionStore(ctx);
+    new SessionProjectionRegistry(ctx);
+    ctx.on('goal/activation-changed', payload => f.max.activation(payload.goal));
+    ctx.on('session/event', (session, event) => {
+      if (event.type === 'turn/end') f.max.ended(session, event);
+    });
+  } }).await();
+  const goals = await root.plugin(GoalService).await();
+  const driver = await root.plugin(roundDriver).await();
+  try {
+    const agent = f.agent;
+    agent.session = root.sessions.create(owner);
+    agent.followup = message => { queued.push(message); agent.inbox.nextTurn.push(message); };
+    agents.set(agent.id, agent);
+    const ports = { ...f.ports, goals: root.goals, flush: () => root.sessions.flush(agent.session) };
+    const created = await activateConfiguredGoal(f.config, ports);
+    f.frame.goal = created;
+    f.continuation.bind(created);
+    f.wake.bind(created);
+    await setImmediate();
+    const message = agent.inbox.nextTurn.shift();
+    agent.status = 'running';
+    f.max.enter({ agent, turn: 1, step: 1, messages: [message], signal: f.controller.signal }, () => f.frame);
+    agent.session.append('user/message', message, { surfaceOp: 'append' });
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'max-tokens' } });
+    agent.status = 'idle';
+    f.frame.goal = root.goals.get(agent);
+    assert.equal(f.frame.goal.activation, 'disarmed');
+    f.frame.nowMs = 30_000;
+    assert.equal(await f.continuation.tick(ports), true);
+    await setImmediate();
+    assert.deepEqual(queued.map(m => [m.source.goalId, m.source.round]), [[created.id, 1], [created.id, 2]]);
+    assert.deepEqual(f.sent, []);
+  } finally { await driver.dispose(); await goals.dispose(); await services.dispose(); }
 });
