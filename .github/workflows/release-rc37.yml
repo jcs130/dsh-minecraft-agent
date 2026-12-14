@@ -1,0 +1,124 @@
+name: Reproduce and publish the verified rc.37 prerelease
+on:
+  push:
+    branches: [release/rc37-managed]
+    paths: ['.github/workflows/release-rc37.yml']
+permissions:
+  contents: read
+concurrency:
+  group: release-minecraft-rc37
+  cancel-in-progress: false
+env:
+  TARGET: '1b3a211732bd23fe4f0d9fea1e5d0adf96adab63'
+  ARCHIVE: jcs130-dsh-minecraft-agent-0.3.0-rc.37.tgz
+  EXPECTED: '362287bcd752e2b5377cb650e702c3d1dc8462eaa30362e2ea9b89f47eb1da68'
+jobs:
+  reproduce:
+    if: github.repository == 'jcs130/dsh-minecraft-agent'
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TARGET }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+      - name: Match the reviewed Windows source line endings
+        shell: bash
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          node <<'NODE'
+          const fs = require('node:fs');
+          const { execFileSync } = require('node:child_process');
+          // This release was tested from an LF checkout on Windows.
+          const rows = execFileSync('git', ['ls-files','--eol','-z'], {encoding:'utf8'}).split('\0');
+          for (const row of rows) {
+            if (!/^i\/lf\s+w\/crlf\s/.test(row)) continue;
+            const path = row.slice(row.indexOf('\t') + 1);
+            fs.writeFileSync(path, fs.readFileSync(path, 'utf8').replace(/\r\n/g, '\n'));
+          }
+          NODE
+          git -c core.autocrlf=false diff --exit-code --quiet
+          test "$(node -p "require('./package.json').version" | tr -d '\r')" = "0.3.0-rc.37"
+      - name: Build both SDK copies and verify against the accepted archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -v
+          npm install --prefix "$RUNNER_TEMP/npm-tool" --ignore-scripts --no-fund --no-audit npm@10.9.2
+          npmcli="$RUNNER_TEMP/npm-tool/node_modules/npm/bin/npm-cli.js"
+          node "$npmcli" ci --ignore-scripts --no-audit --no-fund
+          url=$(node -p "require('./package-lock.json').packages['node_modules/agent-mc-world'].resolved" | tr -d '\r')
+          curl -fsSL --retry 3 --max-time 300 "$url" -o "$RUNNER_TEMP/core.tgz"
+          node "$npmcli" run pack:managed -- "$RUNNER_TEMP/core.tgz" out
+          cd out
+          printf '%s  %s\n' "$EXPECTED" "$ARCHIVE" > "$ARCHIVE.sha256"
+          sha256sum "$ARCHIVE"
+          sha256sum -c "$ARCHIVE.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: managed-rc37
+          path: out/jcs130-dsh-minecraft-agent-0.3.0-rc.37.tgz*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+  publish:
+    needs: reproduce
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: managed-rc37
+      - name: Publish only the hash-matched files at the tested commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: jcs130/dsh-minecraft-agent
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$EXPECTED" "$ARCHIVE" | cmp - "$ARCHIVE.sha256"
+          sha256sum -c "$ARCHIVE.sha256"
+          test "$(stat -c '%s' "$ARCHIVE")" = '151274275'
+          cat > notes.md <<'NOTES'
+          ### DSH Minecraft Agent 0.3.0-rc.37
+
+          - 开始前核对服务器、账号、角色卡和会话。结束游戏有二次确认。修复启动中停止后又自动连服、旧窗口操作另一账号等问题。
+          - 支持离线创建角色卡、查找和整理长期记忆。换服可沿用同一张卡，账号登录、服务器笔记和会话分开保存。
+          - 增加「版本更新」页，支持游玩中检查。安装前核对通道、版本和 SHA-256，未结束游戏时不安装。
+          - 直连和托管均使用 MC 核心 `0.5.7-rc.160-preview.353`，含 Viewer、Web Console 和独立的千灯纪可选资料包。
+
+          ### 从 rc.34、rc.35 或 rc.36 升级
+
+          先停止游戏。在旧版 Minecraft 设置的「DSH 插件」内选择「包含预览版」并保存，点击「检查更新」，确认是 `v0.3.0-rc.37` 再点「立即更新」。如果宿主提示重启，请完全退出后重开 DSH。新版入口为「版本更新」。
+
+          若网络限流、下载超时或宿主无法自动安装，请下载下方的 `.tgz` 一体包和同名 `.sha256`。核对后通过 DSH「插件 → 添加插件」选择本地一体包。保留原 profile 即可继续使用现有资料。
+
+          **一体包 SHA-256**  `362287bcd752e2b5377cb650e702c3d1dc8462eaa30362e2ea9b89f47eb1da68`
+
+          [安装与校验](https://github.com/jcs130/dsh-minecraft-agent/blob/v0.3.0-rc.37/README-INSTALL.md) · [角色卡与记忆](https://github.com/jcs130/dsh-minecraft-agent/blob/v0.3.0-rc.37/docs/character-cards.md) · [完整变更](https://github.com/jcs130/dsh-minecraft-agent/compare/v0.3.0-rc.36...v0.3.0-rc.37)
+
+          本次为 GitHub 预发布，未更新 npm 或市场索引。Node.js 24 本机回归 419 项通过、10 项跳过。新版配置与记忆隔离已离线验证，未使用现役角色做热更新。
+          NOTES
+          tag=v0.3.0-rc.37
+          gh release create "$tag" --draft --prerelease --target "$TARGET" \
+            --title 'DSH Minecraft Agent 0.3.0-rc.37 · 启停、升级与角色卡记忆复用' --notes-file notes.md
+          gh release upload "$tag" "$ARCHIVE" "$ARCHIVE.sha256"
+          id=$(gh api "repos/$GH_REPO/releases?per_page=30" --jq '.[] | select(.tag_name=="v0.3.0-rc.37" and .draft) | .id')
+          test -n "$id"
+          api="repos/$GH_REPO/releases/$id"
+          gh api "$api" > draft.json
+          jq -e --arg name "$ARCHIVE" --arg sha "sha256:$EXPECTED" --arg target "$TARGET" \
+            --arg check "sha256:$(sha256sum "$ARCHIVE.sha256" | cut -d' ' -f1)" \
+            '.draft and .prerelease and .target_commitish == $target and (.assets | length == 2)
+            and any(.assets[]; .name == $name and .size == 151274275 and .digest == $sha)
+            and any(.assets[]; .name == ($name + ".sha256") and .digest == $check)' draft.json
+          gh api --method PATCH "$api" -F draft=false -F prerelease=true -f make_latest=false \
+            --jq '{html_url,draft,prerelease,assets:[.assets[]|{name,size,digest}]}'
+          test "$(gh api "repos/$GH_REPO/commits/$tag" --jq '.sha')" = "$TARGET"
