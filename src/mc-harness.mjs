@@ -336,8 +336,9 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
     barrier: runtime.pendingBarrier?.(), managedPending: managedGoals?.hasPending(),
     ready: !paused && !shuttingDown && !lifetime.signal.aborted && runtime.status().connection?.ready === true });
   const archived = () => ctx.get?.('workspaceRegistry')?.archivedSessionIds?.includes?.(sessionId) === true;
-  const wakeFrame = () => ({ ...adviceFrame(), agent: handle?.agent, agents: ctx.agents,
-    blocked: !!pendingGoalClose || bridge.closed || !!bridge.turnId || archived() });
+  const wakeFrame = turn => ({ ...adviceFrame(), agent: handle?.agent, agents: ctx.agents,
+    blocked: !!pendingGoalClose || bridge.closed || archived() ||
+      (turn === undefined ? !!bridge.turnId : bridge.turnId !== `${sessionId}:${turn}`) });
   const hostLifecycle = (native = runtime.status()) => lifecycle.snapshot({ paused, stopped: lifetime.signal.aborted,
     state: handle?.agent.status, goal: currentGoal(), autonomy: continuation.snapshot(), connection: native.connection });
   // Merge: later writes (e.g. shutdown) must not erase wake/progress counters or the goodbye result.
@@ -591,7 +592,9 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
         log.warn('Skipping goalWrapUp pre-step reject while goal %s remains active and armed', goal?.id);
       }
       const agent = payload.agent ?? handle?.agent;
-      if (!continuation.beforeStep(payload.turn, { goals: ctx.goals, agent })) {
+      const ports = { goals: ctx.goals, agent };
+      const notice = continuation.noticeBoundary(payload, { ...ports, sessionId, advice, read: () => wakeFrame(payload.turn) });
+      if (!(notice ? notice() : continuation.beforeStep(payload.turn, ports))) {
         const afterRest = currentGoal();
         if (canRejectPreStep(payload, afterRest)) return { kind: 'reject' };
         log.warn('Skipping continuation pre-step reject while goal %s remains active and armed', afterRest?.id);
@@ -607,9 +610,10 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
       if(factContext)await factContext.prepare(payload);
       else await retireLiveFacts((payload.agent ?? handle?.agent).session, createUserMessage, ctx.sessionQuery, payload.signal);
       await abortableDelay(Math.max(0, (config.minStepIntervalMs ?? 3000) - (Date.now() - lastStep)), payload.signal);
-      if (!selfWake.admit(payload.messages, wakeFrame)) return { kind: 'reject' };
+      if (!selfWake.admit(payload.messages, wakeFrame) || notice && !notice()) return { kind: 'reject' };
       const decision = await next();
       if (decision.kind === 'enter') {
+        if (notice && !notice()) return { kind: 'reject' };
         selfWake.maxTokens.enter(payload, wakeFrame);
         activeTurn = payload.turn;
         continuation.admitted(payload.turn);
