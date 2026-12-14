@@ -1,0 +1,63 @@
+name: Verify public rc.34 to rc.37 upgrades
+on:
+  push:
+    branches: [release/rc37-managed]
+    paths: ['.github/workflows/check-rc37-release.yml']
+permissions:
+  contents: read
+jobs:
+  public:
+    if: github.repository == 'jcs130/dsh-minecraft-agent'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 1b3a211732bd23fe4f0d9fea1e5d0adf96adab63
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check the previous public updater and all supported release tags
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse v0.3.0-rc.37^{commit})" = '1b3a211732bd23fe4f0d9fea1e5d0adf96adab63'
+          curl -fsSL --retry 3 --max-time 240 -o old.tgz https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.36/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz
+          echo 'c9e44ea6192c79bd9fbcb933c29f70575b2cdf83ee8d7585b0f0d76a1b1daa9f  old.tgz' | sha256sum -c -
+          tar -xzf old.tgz package/lib/plugins/plugin-updater.mjs
+          for rc in 34 35 36; do
+            git show "v0.3.0-rc.$rc:lib/plugins/plugin-updater.mjs" | cmp - package/lib/plugins/plugin-updater.mjs
+          done
+      - name: Check and download through the unmodified updater from rc.36
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import {createPluginUpdater} from './package/lib/plugins/plugin-updater.mjs';
+          import {strict as assert} from 'node:assert';
+          import {createHash} from 'node:crypto';
+          import {readFileSync, statSync, copyFileSync} from 'node:fs';
+          for(const rc of [34,35,36]){
+            const currentVersion='0.3.0-rc.'+rc;
+            const updater=createPluginUpdater({directory:'check-'+rc,currentVersion});
+            const found=await updater.check({channel:'prerelease',force:true});
+            console.log(currentVersion,found.phase,found.error,found.latest?.tag);
+            assert.equal(found.error,null);
+            assert.equal(found.latest?.tag,'v0.3.0-rc.37');
+            assert.equal(found.latest.tarballName,'jcs130-dsh-minecraft-agent-0.3.0-rc.37.tgz');
+            assert.equal(found.latest.sha256Url,found.latest.tarballUrl+'.sha256');
+            if(rc!==36)continue;
+            const state=await updater.install({channel:'prerelease'});
+            console.log(state.phase,state.error);
+            assert.equal(state.error,null);
+            assert.equal(state.phase,'manual-required'); // No live DSH manager on the runner.
+            assert.equal(statSync(state.downloadedPath).size,151274275);
+            const hash=createHash('sha256').update(readFileSync(state.downloadedPath)).digest('hex');
+            console.log('Public managed bundle SHA-256',hash);
+            assert.equal(hash,'362287bcd752e2b5377cb650e702c3d1dc8462eaa30362e2ea9b89f47eb1da68');
+            copyFileSync(state.downloadedPath,'new.tgz');
+          }
+          NODE
+          tar -xOf new.tgz package/package.json | jq -e '.name=="@jcs130/dsh-minecraft-agent" and .version=="0.3.0-rc.37"'
+          tar -xOf new.tgz package/assets/managed-core/manifest.json | jq -e '.viewerIncluded and .version=="0.5.7-rc.160-preview.353"'
