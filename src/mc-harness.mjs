@@ -10,7 +10,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { HarnessBridge, observationTool, RetryEvidenceContext, disposeHostResources, nativeSessionHistory, gameToolConcurrencySafe, nativeToolContext, renderReceipt, mcpResultDecision, retireLiveFacts, measuredStream, abortableDelay, MinecraftEventInbox, deliverOperatorRequest, agentModelOptions, modelToolSchema } from './harness-bridge.mjs';
 import { connectionPreference, openHostConsole } from './harness-panel.mjs';
 import { HostLifecycle } from './harness-lifecycle.mjs';
-import { AutonomousContinuation } from './harness-autonomy.mjs';
+import { AutonomousContinuation, CoreGoalAdvice } from './harness-autonomy.mjs';
 import { EvidenceReflection, installEvidenceReflection } from './harness-reflection.mjs';
 import { installImprovementContext } from './harness-improvement.mjs';
 import { MethodProgress, installMethodProgress } from './harness-method-progress.mjs';
@@ -23,11 +23,11 @@ import { qiandengjiAccess, verifyQiandengjiConnection, publicAccessState } from 
 import { activateConfiguredGoal, applyGoalControl, prepareOperatorGoal, settleHostGoal, GoalWrapUp, gameGoalCompletesSession, installContinuousGoalAuthority, nativeGoalPluginForMode, canRejectPreStep } from './harness-goal.mjs';
 import {PermissionRecovery,installPermissionRecovery} from './harness-permission-recovery.mjs';
 import {createQuickSetup,attachQuickSetup} from './quick-setup.mjs';
-import {composeMinecraftAgent,constrainMinecraftTools,minecraftPlanningGuidance} from './harness-composition.mjs';
+import {composeMinecraftAgent,constrainMinecraftTools,minecraftPlanningGuidance,configuredBody,rejectConfiguredAdapters} from './harness-composition.mjs';
 import {conversationDirectory} from './profile-settings.mjs';
 import { boundCharacterCard, MEMORY_KINDS } from './character-cards.mjs';
 import { MANAGED_CORE_VERSION, loadManagedMinecraftCore, managedMinecraftCoreAvailable } from './managed-core.mjs';
-import { createManagedGoalDelivery, createManagedGoalOptions, isManagedTaskEvent } from './harness-managed-goals.mjs';
+import { createManagedGoalDelivery, createManagedGoalOptions, isManagedTaskEvent, managedVerification } from './harness-managed-goals.mjs';
 import { listDshModels, createSystem1Port, createSystem1CombatLoop } from './harness-system1.mjs';
 import { createPluginUpdater } from './plugin-updater.mjs';
 import { configuredWake, compactionForBudget, overflowFinish, selectTools, slimDescription, compactEvents, capBlocks, ChatGuard, NoopRounds, redactUrl, DEFAULT_CONTEXT_TOKENS, classifyWakeFallback, slimToolSchema, WAKE_DEFAULT, WAKE_ACTIVE_GOAL, MovementProgressFallback, GoalProgressGuard, survivalHint, DEFAULT_MAX_GOAL_CALLS, withNotice, compactFactsFallback, observationDigestFallback } from './harness-budget.mjs';
@@ -48,8 +48,18 @@ const merge = (a, b) => Object.fromEntries([...new Set([...Object.keys(a), ...Ob
   [k, a[k] && b[k] && typeof a[k] === 'object' && typeof b[k] === 'object' && !Array.isArray(b[k])
     ? merge(a[k], b[k]) : b[k] ?? a[k]]));
 
-/** DSH owns persona, goals, memory, model selection and continuation. One neutral client owns the body. */
+/** Explicit programmatic entry for a host-owned agent-mc-body/v1 adapter. */
+export async function applyWithBody(ctx, options = {}, adapter) {
+  rejectConfiguredAdapters(options);
+  const { configFile, bodyId, serverId, quickSetup } = options;
+  if (!configFile || quickSetup) throw Error('applyWithBody requires a private configFile without quickSetup');
+  const config = JSON.parse(readFileSync(resolve(configFile), 'utf8'));
+  return startConfiguredAgent(ctx, config, undefined, { adapter, bodyId, serverId });
+}
+
+/** DSH owns the session and permissions. The SDK owns the game and body. */
 export async function apply(ctx, options = {}) {
+  rejectConfiguredAdapters(options);
   if(options.configFile)return startConfiguredAgent(ctx,JSON.parse(readFileSync(resolve(options.configFile),'utf8')));
   if(options.quickSetup!==true)return; // The passive browser row owns no body or setup service.
   const profile=ctx.get('profileContext');
@@ -89,18 +99,29 @@ export async function apply(ctx, options = {}) {
 }
 
 /** Called only for a previously enabled private config or explicit first-run connection. */
-async function startConfiguredAgent(ctx,config,onRuntime) {
+async function startConfiguredAgent(ctx,config,onRuntime,binding) {
   if (config.enabled !== true) return;
   if (config.managedGoals !== undefined && typeof config.managedGoals !== 'boolean')
     throw Error('managedGoals must be true or false');
   if (config.managedGoals && config.serverPack && config.serverPack !== 'none')
     throw Error('托管任务适用于通用 Minecraft 连接。请关闭托管任务后使用专用服务器包。');
-  const dataDir = resolve(config.dataDir);
+  const body = configuredBody(config, binding);
+  const release = body.reserve();
+  try {
+    await mountConfiguredAgent(ctx, { ...config, dataDir: body.dataDir }, body, onRuntime, release);
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
+  const { dataDir } = body;
   const core = config.managedGoals ? await loadManagedMinecraftCore()
     : { client: defaultCoreClient, mcp: defaultCoreMcp, version: defaultCoreVersion,
       decisions: defaultCoreDecisions, learning: await import('agent-mc-world/learning') };
   const { client: coreClient, version: coreVersion } = core;
-  const { MinecraftAgentClient, MINECRAFT_CLIENT_DEFAULTS, serveClientConsole } = coreClient;
+  const { MINECRAFT_CLIENT_DEFAULTS, serveClientConsole } = coreClient;
   const { createMinecraftMcpServer } = core.mcp;
   const coreBudget = typeof coreClient.classifyWake === 'function' && typeof coreClient.compactToolSchema === 'function';
   const classifyWake = coreBudget ? coreClient.classifyWake : classifyWakeFallback;
@@ -171,10 +192,12 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
     if (portalAccess) onboarding = readServerGuide('onboarding').text;
   } else if (!config.serverPack || config.serverPack === 'none') {
     cfg = merge(MINECRAFT_CLIENT_DEFAULTS, minecraft);
-    runtime = new MinecraftAgentClient({ ...runtimeOptions, cfg });
+    runtime = body.create(coreClient, { ...runtimeOptions, cfg });
   } else throw Error('Unknown explicit Minecraft server pack');
   onRuntime?.(runtime);
+  const verification = config.managedGoals ? managedVerification(coreClient, runtime) : undefined;
   const taskAgent = config.managedGoals ? createManagedGoalOptions({
+    verify: verification.verify,
     llm: ctx.llm, route: agentOptions, sessionId, signal: lifetime.signal,
     tools: selectTools(runtime.tools(), config.tools).filter(t => !t.name.endsWith('_practice')).map(tool => tool.name),
   }) : undefined;
@@ -186,7 +209,8 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
   await server.connect(serverTransport); await client.connect(clientTransport);
   const bridge = new HarnessBridge(runtime, client);
   const mountedTools = (await client.listTools()).tools;
-  const managedGoals = taskAgent && createManagedGoalDelivery({ ctx, client, runtime, tools: mountedTools, dataDir, sessionId });
+  const managedGoals = taskAgent && createManagedGoalDelivery({ ctx, client, runtime, tools: mountedTools, dataDir, sessionId,
+    validateDoneChecks: verification.validateDoneChecks });
   // The SDK advertises a disabled practice placeholder even without a worker.
   // Only the scoped DSH service below owns the active practice tool.
   const tools = mountedTools.filter(tool => tool.name !== managedGoals?.taskTool && !tool.name.endsWith('_practice'));
@@ -250,9 +274,15 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
     try {
       await managedGoals?.close();
       if (handle) try { ctx.goals.disarm(handle.agent); } catch {}
-      if (handle) try { handle.agent.cancel({ kind: 'user', reason: `Minecraft host stopping: ${reason}` });
-        await Promise.race([handle.agent.whenIdle(), abortableDelay(5000)]); } catch {}
-      const bye = runtime.status().phase === 'started' ? chat.takeGoodbye() : null;
+      if (handle) {
+        const timeout = new AbortController();
+        try {
+          handle.agent.cancel({ kind: 'user', reason: `Minecraft host stopping: ${reason}` });
+          await Promise.race([handle.agent.whenIdle(), abortableDelay(5000, timeout.signal)]);
+        } catch {} finally { timeout.abort(); }
+      }
+      const bye = runtime.status().phase === 'started' && gameToolNames.has(`${runtime.toolPrefix}_do`)
+        ? chat.takeGoodbye() : null;
       if (bye) {
         const goodbye = { text: bye, at: new Date().toISOString(), sent: false };
         try {
@@ -295,6 +325,9 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
   const statusFile = join(dataDir, 'status.json');
   // DSH may dispose the goal service before this plugin during shutdown; status must still be writable.
   const currentGoal = () => { try { return handle ? ctx.goals.get(handle.agent) : undefined; } catch { return undefined; } };
+  const advice = new CoreGoalAdvice(coreClient);
+  const adviceFrame = () => ({ goal: currentGoal(), execution: runtime.executionState?.(),
+    ready: !paused && !shuttingDown && !lifetime.signal.aborted && runtime.status().connection?.ready === true });
   const hostLifecycle = (native = runtime.status()) => lifecycle.snapshot({ paused, stopped: lifetime.signal.aborted,
     state: handle?.agent.status, goal: currentGoal(), autonomy: continuation.snapshot(), connection: native.connection });
   // Merge: later writes (e.g. shutdown) must not erase wake/progress counters or the goodbye result.
@@ -326,7 +359,7 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
       async()=>{if(handle)await handle.dispose();},
       ()=>bridge.stop(), ()=>consoleServer?.close(), ()=>server.close(),
       ()=>status({state:'stopped',stopped:true}),
-    ]);
+    ]).finally(release);
   }, 'minecraft host lifetime');
   const syncCombatLoop = () => {
     if (!combatLoop && decisions) {
@@ -399,7 +432,7 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
     const scriptTool=tools.find(t=>t.name.endsWith('_script'))?.name;
     if(config.selfImprovement?.enabled!==false&&scriptTool)installMethodProgress(agentCtx,methodProgress,scriptTool);
     agentCtx.systemPrompt.context({ name: 'minecraft:autonomy', order: 9989,
-      text: () => JSON.stringify({ ...continuation.snapshot(),
+      text: () => JSON.stringify({ ...continuation.snapshot(), coreAdvice: advice.snapshot(adviceFrame()),
         guidance: continuation.policy.continuous
           ? '持续自主目标由主人结束，没有累计轮数上限。游戏内阶段完成只记录阶段成果，不结束宿主长期目标，不调用 update_goal complete；继续观察、规划和执行下一阶段。主人通过原生目标控制结束或明确暂停仍具有效力。无进展时核对原任务结果并换方案，必要时用事件工具有界等待，不反复提交未知动作。休整和窗口轮换不是目标完成。'
           : '按主人配置的有限预算运行，预算用尽不等于目标完成。' }) });
@@ -448,6 +481,7 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
           const readVerdict=readGoal?.phase==='active'?readProgress?.observe({goalId:readGoal.id,run:runtime.journal.run,
             requestId:value.structuredContent?.control?.requestId??exec.callId,spec,args,result:value,
             execution:readExecution,scene:runtime.currentFacts()?.decisionStability}):null;
+          advice.observe(adviceFrame(), spec.name, args, value.structuredContent ?? {}, readVerdict);
           retryEvidence.observeReadProgress(readVerdict,value);
           retryEvidence.observeValidation({run:runtime.journal.run,spec,args,result:value,
             requestId:value.structuredContent?.control?.requestId??exec.callId});
@@ -462,7 +496,7 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
           retryEvidence.observeEventRead({run:runtime.journal.run,spec,result:value,
             requestId:value.structuredContent?.control?.requestId??exec.callId});
           if (value?.isError) chat.refund();
-          else noop.call(spec.name);
+          else if (!spec.name.endsWith('_body') || args.op === 'act') noop.call(spec.name);
           if (gameGoalCompletesSession(value, { continuous: continuation.owns(currentGoal()) }))
             closeSessionGoal('in-game goal closed', 'complete');
           const looking = observationTool(spec.name);
@@ -580,6 +614,7 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
       if (event.type === 'goal/change' && ['block', 'blocked'].includes(event.data?.operation)) goalWrapUp.close(activeTurn, event.data.goal);
       if (event.type !== 'turn/end') return;
       lifecycle.ended(event.data.turn, event.data.reason);
+      advice.sample({ ...adviceFrame(), facts: runtime.currentFacts() }, { endTurn: true });
       const reason = event.data.reason;
       if (reason?.kind === 'error' && /context|CONTEXT_WINDOW/i.test(`${reason.error?.code} ${reason.error?.message}`)) {
         // Compaction could not recover: never idle in game ignoring chat. Leave cleanly.
@@ -703,6 +738,7 @@ async function startConfiguredAgent(ctx,config,onRuntime) {
       const events = await runtime.events({ run: runtime.journal.run, after: eventCursor, limit: 64, waitMs: 2000 }, lifetime.signal);
       eventCursor = events.nextCursor;
       const gameEvents = (events.events ?? []).filter(event => !managedGoals || !isManagedTaskEvent(event));
+      advice.sample({ ...adviceFrame(), facts: runtime.currentFacts() }, { events: gameEvents });
       if (gameEvents.length) { retryEvidence.observe(gameEvents);planReview?.recordEvents(gameEvents);methodProgress.observeEvents(gameEvents);recentEvents = [...recentEvents, ...gameEvents].slice(-24); condenser.push(gameEvents); }
       // Wake only for events a person would interrupt for; everything else rides the next snapshot.
       const goalNow = currentGoal();

@@ -1,3 +1,84 @@
+/** Translate native DSH lifecycle and SDK evidence into the shared core policies.
+ * Their output only enters the next authorized DSH context. No dispatch or wake loop. */
+export class CoreGoalAdvice {
+  constructor(core) { this.core = core; }
+
+  scope(goal, execution, ready) {
+    const key = ready && goal?.phase === 'active' && goal.activation === 'armed' &&
+      execution?.phase === 'started' && JSON.stringify([goal.id, execution.run, execution.generation]);
+    if (!key) { this.state = undefined; return; }
+    const { ActivityPlanner, AutonomyRecoveryPolicy, IdleReadinessWakePolicy } = this.core;
+    if (this.state?.key !== key) this.state = {
+      key, turn: 0, planner: ActivityPlanner && new ActivityPlanner(),
+      recovery: AutonomyRecoveryPolicy && new AutonomyRecoveryPolicy(),
+      idle: IdleReadinessWakePolicy && new IdleReadinessWakePolicy(),
+    };
+    return this.state;
+  }
+
+  observe(frame, name, args, result, read) {
+    const state = this.scope(frame.goal, frame.execution, frame.ready);
+    if (!state) return;
+    if (this.core.acceptedIdleWork?.(name, args, result)) {
+      state.idle?.reset();
+      state.cue = undefined;
+    }
+    const receipt = result.execution;
+    if (name.endsWith('_body') && receipt?.kind === 'task') {
+      const { requestId, status } = receipt.evidence ?? {};
+      if (requestId && status === 'unknown') state.unknownRequestId = requestId;
+      else if (requestId && receipt.terminal && requestId === state.unknownRequestId) state.unknownRequestId = undefined;
+      state.activity = undefined;
+      state.correction = undefined;
+    }
+    if (receipt?.terminal && ['blocked', 'rejected'].includes(receipt.phase)) {
+      state.signal = { kind: 'blocked', fingerprint: name + ':' + receipt.phase };
+    } else if (read?.knownIdle && !read.newInformation) {
+      state.signal = { kind: 'read', fingerprint: read.selectorHash };
+    } else state.signal = { kind: 'interrupted' };
+  }
+
+  sample({ goal, execution, ready, facts, nowMs = Date.now() }, { endTurn = false, events = [] } = {}) {
+    const state = this.scope(goal, execution, ready);
+    if (!state) return;
+    if (state.unknownRequestId && events.some(event => event.execution?.terminal &&
+      event.execution.evidence?.requestId === state.unknownRequestId)) state.unknownRequestId = undefined;
+    const busy = !!state.unknownRequestId ||
+      [execution.activeCount, execution.detachedCount, execution.pendingCalls, execution.pendingTactics].some(count => count !== 0);
+    if (busy || events.some(event => this.core.idleTaskEffect?.(event))) {
+      state.idle?.reset();
+      state.cue = undefined;
+      state.correction = undefined;
+    }
+    state.cue = state.idle?.sample({ nowMs, ready, busy }) ?? state.cue;
+    const work = this.core.currentIdleWork?.(facts, nowMs);
+    const stage = work?.goal;
+    const progress = stage && stage.total > 0 ? { progress: stage.completed, target: stage.total } : {};
+    state.activity = state.planner?.plan({
+      nowMs, ready, busy, unknownRequestId: state.unknownRequestId,
+      goal: { id: goal.id + '/' + (stage?.slot ?? 'host'), ...progress, blocked: !!work?.blockedBuild },
+      // Only the already armed goal and inspection of host-held facts are authorized.
+      options: [{ id: 'goal', kind: 'resume', available: true },
+        { id: 'facts', kind: 'inspect', available: !!facts }],
+    });
+    if (endTurn) {
+      const advanced = stage && state.lastStage?.slot === stage.slot && stage.completed > state.lastStage.completed;
+      const signal = busy ? { kind: 'busy' } : advanced
+        ? { kind: 'progress', evidenceId: [stage.slot, stage.revision, stage.completed].join(':') }
+        : state.signal ?? { kind: 'idle', fingerprint: 'no_call' };
+      state.correction = state.recovery?.sample({ turn: ++state.turn, signal });
+      state.lastStage = stage && { slot: stage.slot, completed: stage.completed };
+      state.signal = undefined;
+    }
+  }
+
+  snapshot({ goal, execution, ready }) {
+    const state = this.scope(goal, execution, ready);
+    if (state) return { activity: state.activity, recovery: state.correction ?? undefined,
+      originalRequestId: state.unknownRequestId, idleCue: state.cue };
+  }
+}
+
 /** Host continuation policy. No model loop, game actions or fabricated success. */
 export function autonomyPolicy(config = {}) {
   const value = config.autonomy ?? {};

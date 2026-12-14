@@ -25,6 +25,14 @@ function decodeDecision(text) {
   throw Error('The configured DSH model returned an invalid Minecraft decision');
 }
 
+// Older cores can treat a bare finish as verified. Leave their worker in
+// report-only mode and do not advertise checks it cannot validate strictly.
+export function managedVerification(coreClient, runtime) {
+  const { createMinecraftTaskVerifier, validateMinecraftDoneChecks } = coreClient;
+  if (typeof createMinecraftTaskVerifier !== 'function' || typeof validateMinecraftDoneChecks !== 'function') return {};
+  return { verify: createMinecraftTaskVerifier(runtime), validateDoneChecks: validateMinecraftDoneChecks };
+}
+
 /** Adapt the existing DSH route to the shared core's decision port. */
 export function createManagedGoalOptions({ llm, route, sessionId, tools, signal, verify }) {
   return {
@@ -59,7 +67,7 @@ export function isManagedTaskEvent(event) {
 }
 
 /** Mount delivery on the already connected in-memory MCP client. */
-export function createManagedGoalDelivery({ ctx, client, runtime, tools, dataDir, sessionId }) {
+export function createManagedGoalDelivery({ ctx, client, runtime, tools, dataDir, sessionId, validateDoneChecks }) {
   const taskTool = `${runtime.toolPrefix}_task_agent`;
   const eventsTool = `${runtime.toolPrefix}_events`;
   const taskSpec = tools.find(tool => tool.name === taskTool);
@@ -68,7 +76,7 @@ export function createManagedGoalDelivery({ ctx, client, runtime, tools, dataDir
   if (!runtime.journal.scope) throw Error('Managed Minecraft requires a scoped body journal');
   const binding = createHash('sha256').update(runtime.journal.scope).digest('hex');
   const adapter = new ManagedMinecraftClient({
-    client, taskTool, eventsTool, binding,
+    client, taskTool, eventsTool, binding, validateDoneChecks,
     path: join(dataDir, 'managed-task-delivery', `${binding}.json`),
     // The existing game Agent already receives general game events.
     includeGameEvents: false,

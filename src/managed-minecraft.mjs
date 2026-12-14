@@ -54,8 +54,8 @@ export class ManagedMinecraftClient {
   #watchers = new Map();
   #lifetime = new AbortController();
 
-  constructor({ client, path, binding, taskTool, eventsTool, flush, persistedDelivery, log, includeGameEvents = true, retryBodyReadiness = false }) {
-    Object.assign(this, { client, path, binding, taskTool, eventsTool, flush, persistedDelivery, log, includeGameEvents, retryBodyReadiness });
+  constructor({ client, path, binding, taskTool, eventsTool, flush, persistedDelivery, log, includeGameEvents = true, retryBodyReadiness = false, validateDoneChecks }) {
+    Object.assign(this, { client, path, binding, taskTool, eventsTool, flush, persistedDelivery, log, includeGameEvents, retryBodyReadiness, validateDoneChecks });
     this.tasks = loadBinding(path, binding);
   }
 
@@ -75,8 +75,8 @@ export class ManagedMinecraftClient {
     return response.structuredContent ?? { content: response.content };
   }
 
-  async #start(task, goal, signal) {
-    const request = { action: 'start', id: task.id, run: task.run, goal };
+  async #start(task, goal, doneChecks, signal) {
+    const request = { action: 'start', id: task.id, run: task.run, goal, ...(doneChecks ? { doneChecks } : {}) };
     const deadline = performance.now() + BODY_START_RETRY_MS;
     const active = AbortSignal.any([this.#lifetime.signal, ...(signal ? [signal] : [])]);
     for (;;) {
@@ -99,6 +99,8 @@ export class ManagedMinecraftClient {
     const owner = agent.session.id;
     const signal = exec.signal;
     if (args.action !== 'start') {
+      if (args.doneChecks !== undefined) throw Error('doneChecks are fixed at task start');
+      if (!['status', 'cancel', 'reconcile'].includes(args.action)) throw Error('Unsupported Minecraft task action');
       const task = this.tasks.get(args.id);
       if (!task || task.owner !== owner) throw Error('Minecraft task is not registered in this session');
       if (args.action === 'status') this.watch(task, agent);
@@ -107,23 +109,41 @@ export class ManagedMinecraftClient {
 
     const goal = args.goal?.trim();
     if (!goal) throw Error('Give the Minecraft agent a goal to verify');
-    const id = `dsh-${digest([this.binding, owner, args.requestKey ?? exec.callId]).slice(0, 40)}`;
+    let doneChecks;
+    if (args.doneChecks !== undefined) {
+      if (!this.validateDoneChecks) throw Error('This Minecraft SDK does not support strict doneChecks');
+      doneChecks = this.validateDoneChecks(args.doneChecks);
+      if (!doneChecks?.length) throw Error('doneChecks must be a non-empty array of checks');
+    }
+    // The SDK returns a canonical field order. Old unchecked records have no checksHash.
+    const checksHash = doneChecks && digest(doneChecks);
+    const requestKey = args.requestKey ?? exec.callId;
+    if (typeof requestKey !== 'string' || !requestKey.trim()) throw Error('Minecraft task needs a requestKey or DSH call ID');
+    const id = `dsh-${digest([this.binding, owner, requestKey]).slice(0, 40)}`;
+    const goalHash = digest(goal);
+    const assertSame = prior => {
+      if (prior.goalHash !== goalHash) throw Error('This request key already has a different Minecraft goal');
+      if (prior.checksHash !== checksHash) throw Error('This request key already has different Minecraft doneChecks');
+    };
     const prior = this.tasks.get(id);
     if (prior) {
-      if (prior.goalHash !== digest(goal)) throw Error('This request key already has a different Minecraft goal');
+      assertSame(prior);
       // A lost start response is reconciled by ID. A second call never resends the write.
       this.watch(prior, agent);
       return (await this.call(this.taskTool, { action: 'status', id, run: prior.run }, signal)).data;
     }
     const cursor = (await this.call(this.eventsTool, { limit: 1 }, signal)).data;
     const raced = this.tasks.get(id);
-    if (raced) throw Error('This Minecraft goal submission is already pending. Read its status with the same request key.');
+    if (raced) {
+      assertSame(raced);
+      throw Error('This Minecraft goal submission is already pending. Read its status with the same request key.');
+    }
     const task = { id, owner, run: cursor.run, eventRun: cursor.run, after: cursor.latestCursor,
-      goalHash: digest(goal), sessionSeq: agent.session.seq, recentEventIds: [] };
+      goalHash, checksHash, sessionSeq: agent.session.seq, recentEventIds: [] };
     this.tasks.set(id, task);
     this.#save();
     try {
-      return await this.#start(task, goal, signal);
+      return await this.#start(task, goal, doneChecks, signal);
     } catch (error) {
       if (error instanceof MinecraftToolError) {
         this.tasks.delete(id);
@@ -302,19 +322,24 @@ export function registerManagedMinecraftTaskTool(ctx, adapter, taskSpec, ownerSe
   if (!supported?.includes('wait')) throw Error('This Minecraft endpoint has no managed task wait interface');
   const actions = ['start', 'status', 'cancel'];
   if (supported.includes('reconcile')) actions.push('reconcile');
+  const checks = adapter.validateDoneChecks && taskSpec.inputSchema.properties.doneChecks;
   ctx.tools.register({ name: 'minecraft_task',
     description: 'Delegate a Minecraft goal in the user’s words. Start returns acceptance immediately so you can keep talking or working. Minecraft sends a separate terminal notice with original receipts. A reported result is the worker’s account and still needs verification. Status and cancel use the returned ID. Reconcile checks an interrupted task for evidence when supported. Use direct mounted actions for known steps.',
     parameters: { type: 'object', additionalProperties: false, required: ['action'], properties: {
       action: { type: 'string', enum: actions },
       goal: { type: 'string', minLength: 1, maxLength: 4000 },
+      ...(checks ? { doneChecks: { ...modelToolSchema(checks), minItems: Math.max(1, checks.minItems ?? 0) } } : {}),
       requestKey: { type: 'string', minLength: 1, maxLength: 120, description: 'Optional stable key for retrying the same delegation.' },
       id: { type: 'string', minLength: 1, maxLength: 120 },
-    }, if: { properties: { action: { const: 'start' } } }, then: { required: ['goal'] }, else: { required: ['id'] } },
+    }, if: { properties: { action: { const: 'start' } } }, then: { required: ['goal'] },
+    else: { required: ['id'], ...(checks ? { not: { required: ['doneChecks'] } } : {}) } },
     output: { schema: { type: 'object' }, render },
     isConcurrencySafe: args => args.action === 'status',
     execute: (args, exec) => {
       if (ownerSessionId !== undefined && exec.agent?.session.id !== ownerSessionId)
         throw Error('Managed Minecraft belongs to the configured game session');
+      if (!actions.includes(args.action)) throw Error('Unsupported Minecraft task action');
+      if (args.doneChecks !== undefined && !checks) throw Error('Minecraft endpoint does not support doneChecks');
       return adapter.execute(args, exec);
     },
   });
@@ -337,6 +362,8 @@ export async function apply(ctx, config) {
   if (!taskSpec?.inputSchema?.properties?.action?.enum?.includes('wait') || !tools.some(tool => tool.name === eventsTool)) {
     throw Error('This Minecraft endpoint has no managed task wait and event interface');
   }
+  if (taskSpec.inputSchema.properties.doneChecks)
+    adapter.validateDoneChecks = (await import('agent-mc-world/client')).validateMinecraftDoneChecks;
   if (config.connectBody === true) await adapter.call(config.connectionTool ?? 'mc_connection', { action: 'connect' });
 
   registerManagedMinecraftTaskTool(ctx, adapter, taskSpec);

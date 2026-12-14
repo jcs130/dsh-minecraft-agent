@@ -48,6 +48,8 @@ Node.js 24。直连与托管均使用 `agent-mc-world@0.5.7-rc.160-preview.353`�
 
 `agent-mc-world` 的唯一源码在 [minecraft-ai-friend/packages/agent-mc-world](https://github.com/jcs130/minecraft-ai-friend/tree/main/packages/agent-mc-world)。本插件直接依赖其版本化安装包；构建无需 Cortico World 源码。核心升级先用候选包通过宿主测试，再独立切换部署。
 
+普通连接使用 Mineflayer。宿主开发者可通过[身体接入与托管验收](docs/body-adapter.md)了解如何注入单个 Numen 或车万女仆适配器、提交验收条件，并按原任务 ID 查询回执。
+
 ## 当前版本
 
 GitHub 预发布一体包为 **0.3.0-rc.36**，核心为 **0.5.7-rc.160-preview.353**。可选千灯纪包为 **0.5.0-rc.50-preview.110**。普通服务器选择 `none`。本次未更新 npm 和市场索引。
