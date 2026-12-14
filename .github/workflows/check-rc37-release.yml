@@ -27,8 +27,10 @@ jobs:
           curl -fsSL --retry 3 --max-time 240 -o old.tgz https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.36/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz
           echo 'c9e44ea6192c79bd9fbcb933c29f70575b2cdf83ee8d7585b0f0d76a1b1daa9f  old.tgz' | sha256sum -c -
           tar -xzf old.tgz package/lib/plugins/plugin-updater.mjs
+          # rc.36 was packed with Windows CRLF. Normalize only the comparison copy.
+          sed 's/\r$//' package/lib/plugins/plugin-updater.mjs > updater-lf.txt
           for rc in 34 35 36; do
-            git show "v0.3.0-rc.$rc:lib/plugins/plugin-updater.mjs" | cmp - package/lib/plugins/plugin-updater.mjs
+            git show "v0.3.0-rc.$rc:lib/plugins/plugin-updater.mjs" | cmp - updater-lf.txt
           done
       - name: Check and download through the unmodified updater from rc.36
         run: |
