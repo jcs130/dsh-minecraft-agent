@@ -3,7 +3,32 @@
 export class CoreGoalAdvice {
   constructor(core) { this.core = core; }
 
+  // A presentation hint only. The SDK owns admission, durable receipts and result lookup.
+  // Pause or goal replacement cannot settle an outstanding action in this body run.
+  isPendingBody(receipt) {
+    return !!this.pendingBody && receipt?.kind === 'task' && this.pendingBody.id === receipt.id
+      && this.pendingBody.requestId === receipt.evidence?.requestId;
+  }
+
+  trackBody(execution, receipt, submitted = false) {
+    const prior = this.pendingBody;
+    if (prior && (prior.run !== execution?.run || prior.generation !== execution?.generation))
+      this.pendingBody = undefined;
+    if (!execution || receipt?.kind !== 'task') return;
+    const { requestId, status } = receipt.evidence ?? {};
+    if (!requestId || !receipt.id) return;
+    const pending = this.pendingBody;
+    if (pending && !this.isPendingBody(receipt)) return;
+    if (receipt.terminal && status !== 'unknown' && status !== 'accepted') {
+      this.pendingBody = undefined;
+    } else if ((submitted || pending) && (status === 'unknown' || status === 'accepted')) {
+      this.pendingBody = { run: execution.run, generation: execution.generation, id: receipt.id,
+        requestId, unknown: status === 'unknown' || !!pending?.unknown };
+    }
+  }
+
   scope(goal, execution, ready) {
+    this.trackBody(execution);
     const key = ready && goal?.phase === 'active' && goal.activation === 'armed' &&
       execution?.phase === 'started' && JSON.stringify([goal.id, execution.run, execution.generation]);
     if (!key) { this.state = undefined; return; }
@@ -17,6 +42,7 @@ export class CoreGoalAdvice {
   }
 
   observe(frame, name, args, result, read) {
+    if (name.endsWith('_body')) this.trackBody(frame.execution, result.execution, args.op === 'act');
     const state = this.scope(frame.goal, frame.execution, frame.ready);
     if (!state) return;
     if (this.core.acceptedIdleWork?.(name, args, result)) {
@@ -25,9 +51,6 @@ export class CoreGoalAdvice {
     }
     const receipt = result.execution;
     if (name.endsWith('_body') && receipt?.kind === 'task') {
-      const { requestId, status } = receipt.evidence ?? {};
-      if (requestId && status === 'unknown') state.unknownRequestId = requestId;
-      else if (requestId && receipt.terminal && requestId === state.unknownRequestId) state.unknownRequestId = undefined;
       state.activity = undefined;
       state.correction = undefined;
     }
@@ -40,10 +63,11 @@ export class CoreGoalAdvice {
 
   sample({ goal, execution, ready, facts, nowMs = Date.now() }, { endTurn = false, events = [] } = {}) {
     const state = this.scope(goal, execution, ready);
+    for (const event of events) {
+      if (event.execution?.terminal && (!event.run || event.run === execution?.run)) this.trackBody(execution, event.execution);
+    }
     if (!state) return;
-    if (state.unknownRequestId && events.some(event => event.execution?.terminal &&
-      event.execution.evidence?.requestId === state.unknownRequestId)) state.unknownRequestId = undefined;
-    const busy = !!state.unknownRequestId ||
+    const busy = !!this.pendingBody ||
       [execution.activeCount, execution.detachedCount, execution.pendingCalls, execution.pendingTactics].some(count => count !== 0);
     if (busy || events.some(event => this.core.idleTaskEffect?.(event))) {
       state.idle?.reset();
@@ -55,7 +79,7 @@ export class CoreGoalAdvice {
     const stage = work?.goal;
     const progress = stage && stage.total > 0 ? { progress: stage.completed, target: stage.total } : {};
     state.activity = state.planner?.plan({
-      nowMs, ready, busy, unknownRequestId: state.unknownRequestId,
+      nowMs, ready, busy, unknownRequestId: this.pendingBody?.unknown ? this.pendingBody.requestId : undefined,
       goal: { id: goal.id + '/' + (stage?.slot ?? 'host'), ...progress, blocked: !!work?.blockedBuild },
       // Only the already armed goal and inspection of host-held facts are authorized.
       options: [{ id: 'goal', kind: 'resume', available: true },
@@ -75,7 +99,7 @@ export class CoreGoalAdvice {
   snapshot({ goal, execution, ready }) {
     const state = this.scope(goal, execution, ready);
     if (state) return { activity: state.activity, recovery: state.correction ?? undefined,
-      originalRequestId: state.unknownRequestId, idleCue: state.cue };
+      originalRequestId: this.pendingBody?.requestId, idleCue: state.cue };
   }
 }
 

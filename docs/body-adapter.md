@@ -40,3 +40,17 @@ export function mountCompanion(ctx, { configFile, serverId, bodyId }, adapter) {
 在原 DSH 会话内，使用开始时返回的 `id` 请求 `status`、`cancel` 或端点支持的 `reconcile`。重复的 `requestKey` 只查询原任务，不能借此变更目标或条件。重查沿用原身体运行 ID 和回执，不重发动作。
 
 运行 `node --test test/body-convergence.test.mjs` 可用内存 MCP 检查三类身体的模拟接入、验收及回执。此测试不连接实体服务器，也不检验线上模型或第三方桥接插件。
+
+## 用独立 SDK 制品联调
+
+在 DSH 仓库根目录运行下列命令。使用 Node.js 24、npm、待测核心的 tgz 和制品发布方给出的版本及 SHA-256。无需克隆核心、World 或 Paper。记录制品对应的 Git SHA 以便回溯，不能仅凭版本号推断源码提交。
+
+```sh
+node scripts/test-packed-sdk.mjs --tgz <core.tgz> --sha256 <sha256> --version <version> --strict-world
+```
+
+脚本校验归档摘要，在临时目录复制 DSH 消费端，将副本中的普通依赖及托管版本校验值对齐至实际安装的候选包。npm 使用空缓存安装，检查锁文件完整性及 SDK 公开导出。仓库中的正式依赖、锁文件和发布包都保持不变。仅测试接口时可省略 `--strict-world`，含 Viewer 的制品可另加 `--require-viewer`。排查失败时用 `--keep` 保留副本。此流程不会生成正式一体包。
+
+同一次 DSH 调用重试时必须保留原 `callId`。动作回执不明时，使用返回的原请求 ID 发起只读查询，查询本身使用新的调用 ID。DSH 只保留待核对提示，按当前运行、代际、执行类别、执行 ID 和请求 ID 核对终态。暂停、无关查询或同号的其他类别事件都不能确认原动作。动作结果、任务验收与模型报告各自独立。
+
+在已对齐候选版本的副本中也可以单独运行 `node test/fixtures/body-world-evidence.mjs --strict`。该命令输出 JSON，记录每项的起止世界身份、委托通知、原 ID 查询和重新验收。去掉 `--strict` 可采集旧版本的失败基线，此时要以 JSON 中的 `summary.failed` 为准。位置验收必须有可信且一致的起止世界键，不能用维度类型代替。DSH 透传条件和核心回执，验收判定由 SDK 提供。矩阵使用模拟身体和模型，不能证明服务器插件已提供正确的世界身份。

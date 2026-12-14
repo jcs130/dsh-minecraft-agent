@@ -373,9 +373,14 @@ export async function apply(ctx, config) {
     ctx.tools.register({ name: tool.name, description: tool.description ?? tool.name, parameters: modelToolSchema(tool.inputSchema),
       output: { schema: { type: 'object' }, render },
       isConcurrencySafe: () => tool.annotations?.readOnlyHint === true,
-      execute: (args, exec) => adapter.call(tool.name, args, exec.signal, { 'agent-mc/v1': {
-        requestId: `dsh-${digest([config.binding, exec.agent?.session.id, exec.callId])}`,
-      } }),
+      execute: async (args, exec) => {
+        if (tool.name.endsWith('_body') && ['act','stop'].includes(args.op)
+            && (typeof exec.callId !== 'string' || !exec.callId.trim()))
+          throw Error('A body write requires a stable DSH call ID.');
+        return adapter.call(tool.name, args, exec.signal, { 'agent-mc/v1': {
+          requestId: `dsh-${digest([config.binding, exec.agent?.session.id, exec.callId])}`,
+        } });
+      },
     });
   }
   ctx.on('agent/created', ({ agent }) => adapter.resume(agent));

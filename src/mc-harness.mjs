@@ -497,6 +497,10 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
             requestId:value.structuredContent?.control?.requestId??exec.callId});
           if (value?.isError) chat.refund();
           else if (!spec.name.endsWith('_body') || args.op === 'act') noop.call(spec.name);
+          else if (args.op === 'result' && advice.isPendingBody(value.structuredContent?.execution)) {
+            // Only an actual lookup of our outstanding action can break the idle streak.
+            noop.reset();
+          }
           if (gameGoalCompletesSession(value, { continuous: continuation.owns(currentGoal()) }))
             closeSessionGoal('in-game goal closed', 'complete');
           const looking = observationTool(spec.name);

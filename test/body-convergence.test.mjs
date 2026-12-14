@@ -12,6 +12,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ChatGuard } from '../src/harness-budget.mjs';
 import { mountFixtureToolExecution } from './fixtures/dsh-tool-execution.mjs';
 import { configuredBody, minecraftPlanningGuidance } from '../src/harness-composition.mjs';
+import { HarnessBridge, nativeToolContext } from '../src/harness-bridge.mjs';
 import { CoreGoalAdvice } from '../src/harness-autonomy.mjs';
 import { createManagedGoalDelivery, createManagedGoalOptions, managedVerification } from '../src/harness-managed-goals.mjs';
 
@@ -110,7 +111,8 @@ test('DSH and MCP verify a ' + kind + ' fixture snapshot, leaving unchecked fini
   const identity = { kind, bodyId: kind + '-1', ownerId: 'owner', generation: 'gen-1',
     world: { serverId: 'fixture', worldKey: 'world', dimension: 'overworld' },
     scope: { realm: 'fixture', account: 'owner', agent: kind } };
-  let spawned = 0, destroyed = 0, actions = 0, original;
+  let spawned = 0, destroyed = 0, actions = 0, original, decisions = 0;
+  const reads = [];
   const adapter = {
     kind: identity.kind, identity: () => identity, lifecycle: () => 'ready',
     capabilities: () => ({ kind: identity.kind, protocol: sdk.BODY_PROTOCOL,
@@ -119,6 +121,7 @@ test('DSH and MCP verify a ' + kind + ' fixture snapshot, leaving unchecked fini
     async act({ requestId }) { actions++; original = requestId; throw Error('Acknowledgement lost'); },
     async result(requestId) {
       assert.equal(requestId, original);
+      reads.push(requestId);
       return { requestId, verb: 'look', status: 'completed', terminal: true, text: 'original', retryAllowed: false };
     },
     async snapshot() { return { sampledAt: new Date().toISOString(), position: { x: 1, y: 65, z: 0 },
@@ -133,7 +136,10 @@ test('DSH and MCP verify a ' + kind + ' fixture snapshot, leaving unchecked fini
       assert.equal(model, 'main');
       const input = JSON.parse(messages[0].content[0].text);
       if (input.goal === 'hold') await delay(10_000, undefined, { signal });
-      yield { type: 'text-delta', text: JSON.stringify({ type: input.verificationFailed ? 'blocked' : 'finish', summary: 'model report' }) };
+      const decision = input.goal === 'look once' && ++decisions === 1
+        ? { type: 'call', tool: 'mc_body', args: { op: 'act', verb: 'look' } }
+        : { type: input.verificationFailed ? 'blocked' : 'finish', summary: 'model report' };
+      yield { type: 'text-delta', text: JSON.stringify(decision) };
       yield { type: 'finish', reason: { kind: 'stop' } };
     } } });
   const server = createMinecraftMcpServer(runtime, 'dsh-fixture', { turnOwnership: 'host', taskAgent, catalog: 'compact' });
@@ -165,13 +171,52 @@ test('DSH and MCP verify a ' + kind + ' fixture snapshot, leaving unchecked fini
       else assert.notEqual((await tool.execute({ action: 'reconcile', id }, exec)).status, 'completed');
     }
     assert.equal(actions, 0);
-    const first = await client.callTool({ name: 'mc_body', arguments: { op: 'act', verb: 'look' },
-      _meta: { 'agent-mc/v1': { requestId: runtime.journal.run + ':original-dsh-call' } } });
-    assert.equal(first.structuredContent.data.status, 'unknown', JSON.stringify(first));
-    const { requestId } = first.structuredContent.data;
-    assert.equal(requestId, original);
-    const settled = await client.callTool({ name: 'mc_body', arguments: { op: 'result', requestId } });
+    const bridge = new HarnessBridge(runtime, client);
+    await bridge.enter('owner', 1, 1);
+    const call = (callId, args) => bridge.call('mc_body', args,
+      nativeToolContext({ callId, signal: AbortSignal.timeout(3000), concludeTurn() {} }));
+    const act = { op: 'act', verb: 'look' };
+    const callId = 'call-' + 'A'.repeat(80);
+    const [first, repeat] = await Promise.all([call(callId, act), call(callId, act)]);
+    const submission = first.structuredContent;
+    assert.equal(submission.data.status, 'unknown', JSON.stringify(first));
+    assert.equal(submission.control.requestId, runtime.journal.run + ':' + callId);
+    assert.equal(submission.execution.terminal, false);
+    assert.equal(submission.execution.goalCompleted, false);
+    assert.equal(submission.data.requestId, original);
+    assert.deepEqual(repeat.structuredContent, submission);
+    assert.equal(actions, 1);
+    const mismatch = await call(callId, { ...act, args: { changed: true } });
+    assert.equal(mismatch.isError, true);
+    const blocked = await call('other', act);
+    assert.equal(blocked.isError, true);
+    assert.equal(actions, 1);
+    const settled = await call('read-original', { op: 'result', requestId: submission.control.requestId });
     assert.equal(settled.structuredContent.data.status, 'completed', JSON.stringify(settled));
+    assert.equal(settled.structuredContent.execution.kind, submission.execution.kind);
+    assert.equal(settled.structuredContent.execution.id, submission.execution.id);
+    assert.equal(settled.structuredContent.execution.goalCompleted, false);
+    assert.equal((await call('read-transport', { op: 'result', requestId: original })).structuredContent.data.status, 'completed');
+    assert.equal(actions, 1);
+    await bridge.ended('owner', 1);
+
+    // A delegated task uses the same connection and the one SDK worker. A lost
+    // acknowledgement is resolved by lookup; a repeated start is a status read.
+    const notice = Promise.withResolvers(), directId = original;
+    const agent = { session: { id: 'owner', seq: 0 }, inject() {}, followup(message) { notice.resolve(message); } };
+    const exec = { agent, callId: 'delegated' };
+    const ticket = { action: 'start', requestKey: 'once', goal: 'look once' };
+    const { id } = await tool.execute(ticket, exec);
+    await notice.promise;
+    const replay = await tool.execute(ticket, { ...exec, callId: 'another-rpc' });
+    assert.equal(replay.id, id);
+    assert.equal(replay.status, 'reported');
+    assert.equal(replay.result.evidence, undefined);
+    assert.equal((await tool.execute({ action: 'reconcile', id }, exec)).status, 'reported');
+    assert.notEqual(original, directId);
+    assert.ok(reads.includes(original));
+    assert.equal(decisions, 2);
+    assert.equal(actions, 2);
   } finally {
     await delivery?.close();
     await client.close();
@@ -179,7 +224,7 @@ test('DSH and MCP verify a ' + kind + ' fixture snapshot, leaving unchecked fini
     await runtime.disconnect();
     await rm(root, { recursive: true, force: true, maxRetries: 5 });
   }
-  assert.deepEqual([spawned, destroyed, actions], [1, 1, 1]);
+  assert.deepEqual([spawned, destroyed, actions], [1, 1, 2]);
 });
 }
 
@@ -252,14 +297,57 @@ test('SDK advice respects owner pause and registered work, with no new game acti
   advice.sample(frame);
   if (sdk.ActivityPlanner) assert.equal(advice.snapshot(frame).activity.stage, 'wait');
   assert.equal(advice.snapshot(frame).idleCue, undefined);
-  advice.observe(frame, 'mc_body', { op: 'act' }, { execution: { kind: 'task',
+  advice.observe(frame, 'mc_body', { op: 'act' }, { execution: { kind: 'task', id: 'body:act',
     evidence: { status: 'unknown', requestId: 'native-id' } } });
   advice.sample(frame, { endTurn: true });
   if (sdk.ActivityPlanner) assert.equal(advice.snapshot(frame).activity.stage, 'reconcile');
   assert.equal(advice.snapshot(frame).originalRequestId, 'native-id');
-  advice.observe(frame, 'mc_body', { op: 'result' }, { execution: { kind: 'task', terminal: true,
+  advice.observe(frame, 'mc_body', { op: 'result' }, { execution: { kind: 'task', id: 'body:act', terminal: true,
     evidence: { status: 'completed', requestId: 'native-id' } } });
   assert.equal(advice.snapshot(frame).originalRequestId, undefined);
   frame.goal.activation = 'disarmed';
   assert.equal(advice.snapshot(frame), undefined);
+});
+
+test('only the matching task terminal resolves an unknown body action across a pause', () => {
+  const advice = new CoreGoalAdvice(sdk);
+  const frame = { goal: { id: 'A', phase: 'active', activation: 'armed' }, ready: true, facts: {},
+    execution: { run: 'run', generation: 7, phase: 'started', activeCount: 0, pendingCalls: 0, pendingTactics: 0, detachedCount: 0 } };
+  const receipt = { kind: 'task', id: 'same-id', terminal: false, evidence: { requestId: 'wire-id', status: 'unknown' } };
+  const terminal = { ...receipt, terminal: true, evidence: { requestId: 'wire-id', status: 'completed' } };
+  advice.observe(frame, 'mc_body', { op: 'act' }, { execution: receipt });
+  advice.observe(frame, 'mc_body', { op: 'result' }, { execution: {
+    ...receipt, id: 'unrelated', evidence: { requestId: 'other', status: 'unknown' } } });
+  frame.goal.activation = 'disarmed';
+  assert.equal(advice.snapshot(frame), undefined);
+  frame.goal = { ...frame.goal, activation: 'armed', id: 'B' };
+  advice.sample(frame, { events: [
+    { execution: { ...terminal, kind: 'method' } }, { execution: { ...terminal, kind: 'observation' } },
+    { run: 'different', execution: terminal }, { execution: { ...terminal, id: 'other' } },
+    { execution: { ...terminal, evidence: { requestId: 'other', status: 'completed' } } },
+  ] });
+  assert.equal(advice.snapshot(frame).originalRequestId, 'wire-id');
+  assert.equal(advice.isPendingBody(receipt), true);
+  assert.equal(advice.isPendingBody({ ...receipt, kind: 'method' }), false);
+  assert.equal(advice.isPendingBody({ ...receipt, id: 'other' }), false);
+  advice.sample(frame, { events: [{ run: 'run', execution: terminal }] });
+  assert.equal(advice.snapshot(frame).originalRequestId, undefined);
+  advice.observe(frame, 'mc_body', { op: 'act' }, { execution: receipt });
+  frame.execution.generation++;
+  assert.equal(advice.snapshot(frame).originalRequestId, undefined);
+});
+
+test('a lost MCP acknowledgement exposes the host ID without manufacturing a task or retrying', async () => {
+  let calls = 0;
+  const bridge = new HarnessBridge({ journal: { run: 'session' } }, {
+    async callTool() { calls++; throw Error('transport interrupted'); },
+  });
+  const act = { op: 'act', verb: 'look' };
+  await assert.rejects(bridge.call('mc_body', act, {}), /stable DSH call ID/);
+  assert.equal(calls, 0);
+  const failure = await bridge.call('mc_body', act, { id: 'call-id' });
+  assert.equal(failure.isError, true);
+  assert.deepEqual(failure.structuredContent.data, { requestId: 'session:call-id', status: 'unknown', retryAllowed: false });
+  assert.equal(failure.structuredContent.execution, undefined);
+  assert.equal(calls, 1);
 });
