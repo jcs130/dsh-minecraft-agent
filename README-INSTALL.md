@@ -1,32 +1,33 @@
 # 安装 DSH Minecraft Agent
 
-## 从 GitHub 安装或升级到 rc.36
+## 从 GitHub 安装或升级到 rc.37
 
-使用 Node.js 24。已有 rc.34 或 rc.35 时，打开 Minecraft 设置中的「DSH 插件」，确认更新通道包含预览版，点「检查更新」。看到 `v0.3.0-rc.36` 后点「立即更新」。遇到 GitHub API 403 或下载超时，请直接下载 [GitHub 一体包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.36/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz) 与 [SHA-256 文件](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.36/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz.sha256)。[发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.36)列出本次变更和验收范围。npm 仍是旧版本。
+使用 Node.js 24。使用 rc.34、rc.35 或 rc.36 时，先停止游戏，在 Minecraft 设置的「DSH 插件」中选「包含预览版」并保存，然后点「检查更新」。核对版本为 `v0.3.0-rc.37` 后点「立即更新」。如果 DSH 提示重启，请完全退出再启动。升级后可在「版本更新」中检查后续版本。遇到 GitHub API 403 或下载超时，请直接下载 [GitHub 一体包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.37/jcs130-dsh-minecraft-agent-0.3.0-rc.37.tgz) 与 [SHA-256 文件](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.37/jcs130-dsh-minecraft-agent-0.3.0-rc.37.tgz.sha256)。[发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.37)列出本次变更和验收范围。npm 仍是旧版本。
 
 **Desktop** 在下载目录核对归档 SHA-256 后，从「插件 → 添加插件」选择本地一体包，或输入 `file:` 加上归档绝对路径。若提示重启，请重启 DSH。
 
 **Web / CLI** 使用 Node.js 24。在下载目录执行以下 PowerShell 命令，可校验文件并安装到 web profile。
 
 ```powershell
-$bundle = (Resolve-Path ./jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz).Path
-if ((Get-FileHash -Algorithm SHA256 $bundle).Hash -ne 'c9e44ea6192c79bd9fbcb933c29f70575b2cdf83ee8d7585b0f0d76a1b1daa9f') { throw 'SHA-256 mismatch' }
+$bundle = (Resolve-Path ./jcs130-dsh-minecraft-agent-0.3.0-rc.37.tgz).Path
+$expected = ((Get-Content -LiteralPath "$bundle.sha256" -Raw).Trim() -split '\s+')[0]
+if ($expected -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -Algorithm SHA256 -LiteralPath $bundle).Hash -ne $expected) { throw 'SHA-256 mismatch' }
 dsh plugin --profile web add "file:$bundle"
 ```
 
 也可以让 DSH 直接下载 GitHub 归档
 
 ```sh
-dsh plugin --profile web add https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.36/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz
+dsh plugin --profile web add https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.37/jcs130-dsh-minecraft-agent-0.3.0-rc.37.tgz
 ```
 
-在加载后的 Minecraft 面板确认插件为 `0.3.0-rc.36`，核心为 `0.5.7-rc.160-preview.353`。普通服务器选择 `none`。配置主模型并连接后，发送一条游戏指令或设置持续目标。目标为空时角色会待命。
+在加载后的 Minecraft 面板确认插件为 `0.3.0-rc.37`，核心为 `0.5.7-rc.160-preview.353`。普通服务器选择 `none`。配置主模型并连接后，发送一条游戏指令或设置持续目标。目标为空时角色会待命。
 
-一体包共 151232784 字节，SHA-256 为 `c9e44ea6192c79bd9fbcb933c29f70575b2cdf83ee8d7585b0f0d76a1b1daa9f`。
+下载时请将一体包和同名 `.sha256` 文件放在同一个目录。核对结果应与 GitHub 发布页的 SHA-256 一致。
 
 ### 从源码构建
 
-在 [rc.36 对应的提交](https://github.com/jcs130/dsh-minecraft-agent/tree/v0.3.0-rc.36)运行 `npm ci` 和 `npm run build` 可构建直连适配器。构建内含两份核心与 Viewer 的一体包时，请按[打包说明](docs/managed-minecraft.md)操作。
+在 [rc.37 对应的提交](https://github.com/jcs130/dsh-minecraft-agent/tree/v0.3.0-rc.37)运行 `npm ci` 和 `npm run build` 可构建直连适配器。构建内含两份核心与 Viewer 的一体包时，请按[打包说明](docs/managed-minecraft.md)操作。
 
 ## 从 npm 安装旧版直连插件
 

@@ -2,7 +2,7 @@
 
 `@jcs130/dsh-minecraft-agent/harness2` 直接消费核心的 Harness²、隔离执行、方法版本和记忆契约。模型通过 DSH 注册的 `ctx.llm.stream` 调用，沿用其 provider、鉴权、会话头、思考等级及最终 usage，不新增模型 HTTP 客户端。默认关闭，无启动任务、定时器、自动采用或权重训练。
 
-## rc.36 的三个模型入口
+## 三个模型入口
 
 以下为私有 configFile 的局部示例。请使用各自已注册的 DSH 路由。主模型处理会话和托管目标，保持宿主注册的协议。系统一只处理闭集选择，经核心 createDecisionPort 请求专用 StartLux 或 Jev 模型。学习端单独使用 DSH 后台会话。切勿在配置、命令行或回执中写密钥。
 
