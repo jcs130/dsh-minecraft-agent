@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { nativeMcpOutcomeDecision } from './native-mcp-outcome.mjs';
+import { ChatGuard } from './harness-budget.mjs';
 
 export const PROTOCOL = 'agent-mc/v1';
 export const observationTool = name => /_(?:observe|scout|visual|risk)$/.test(name);
@@ -274,7 +275,7 @@ export class HarnessBridge {
             ...(this.decisionId ? { decisionId: this.decisionId } : {}) } } : {}) } },
       }, undefined, { signal: exec.signal, timeout: 120000 });
     } catch (error) {
-      if (!bodyWrite || exec.signal?.aborted) throw error;
+      if (exec.signal?.aborted || (!bodyWrite && !ChatGuard.publicLines(name, args).length)) throw error;
       // A lost acknowledgement only establishes uncertainty. Preserve the RPC ID for a read.
       const text = 'No MCP acknowledgement. Inspect the original request ' + requestId + ' before any other write. Do not retry.';
       return { isError: true, content: [{ type: 'text', text }],

@@ -110,7 +110,8 @@ test('host wires the guards: lean tools, overflow retry, signals and stopped sta
   assert.match(src, /process\.once\(signal, onSignal\)/);
   assert.match(src, /status\(\{ state: 'stopped', stopped: true/);
   assert.doesNotMatch(src, /\?\? 2000/);
-  assert.match(src, /chat\.check\(spec\.name, args\)/);
+  assert.match(src, /chat\.dispatch\(spec\.name, args,/);
+  assert.match(src, /\.\.\.companionOptions\(config, coreClient\)/);
   assert.match(src, /stageFollowup\(value, \{ before, goal: readGoal, continuous: continuation\.owns\(readGoal\) \}\)/);
   assert.match(src, /if \(stage\?\.complete\) closeSessionGoal\('in-game goal closed', 'complete'\)/);
 });
