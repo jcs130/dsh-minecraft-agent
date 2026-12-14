@@ -1,21 +1,8 @@
 /**
- * Thin OpenAI-compatible LLM adapter for a locally hosted Qwen3.8 vLLM server.
- *
- * The harness ships no OpenAI adapter, so this clones the transport-only shape
- * of `dsh-llm-deepseek`'s `DeepSeekAdapter` and swaps two facts:
- *
- *  1. Reasoning-effort vocabulary — Qwen3.8 accepts `none`/`low`/`medium`/
- *     `high`/`xhigh` (NOT DeepSeek's `off`/`low`/`high`/`max`), carried on the
- *     wire as a top-level `reasoning_effort` field. There is no separate
- *     `thinking` field on this route.
- *  2. Image support — Qwen3.8 is a VL model. DeepSeek's route is text-only and
- *     rejects image blocks; this adapter resolves `ImageBlock` attachments
- *     through the attachment service (injected at registration) and serializes
- *     them as OpenAI `image_url` parts with a base64 data URL.
- *
- * Everything else (SSE translation, finish-reason mapping, token accounting,
- * error classification) is provider-neutral and mirrors DeepSeek's reference
- * implementation.
+ * Opt-in OpenAI-compatible provider for locally hosted Qwen models.
+ * Register @jcs130/dsh-minecraft-agent/qwen-local after the DSH LLM plugin.
+ * The host selects a main model separately. Only an explicit plugin apiKey
+ * is sent to this endpoint.
  *
  * @module llm-qwen-local
  */
@@ -53,8 +40,8 @@ export const inject = ['llm']
 /** The single provider route this plugin owns. */
 export const PROVIDER = 'qwen-local'
 
-export const DEFAULT_BASE_URL = 'http://127.0.0.1:8890/v1'
-export const DEFAULT_API_KEY = 'sk-local'
+export const DEFAULT_BASE_URL = 'http://127.0.0.1:8080/v1'
+export const DEFAULT_API_KEY = ''
 export const DEFAULT_CONTEXT_WINDOW = 262144
 export const DEFAULT_MAX_TOKENS = 8192
 
@@ -106,8 +93,8 @@ export interface QwenLocalPluginConfig {
 
 const DEFAULT_MODELS: QwenLocalModel[] = [
   {
-    id: 'qwen3.8-27b',
-    name: 'Qwen3.8-27B',
+    id: 'qwen4-35b-a3b-balanced',
+    name: 'Qwen4 35B A3B Balanced',
     contextWindow: DEFAULT_CONTEXT_WINDOW,
     maxTokens: DEFAULT_MAX_TOKENS,
   },
@@ -136,7 +123,7 @@ function wireEffort(effort: ReasoningEffortIdType | undefined): string {
     return value
   }
   throw new LlmError(
-    `Qwen3.8 does not support reasoning effort "${value}"`,
+    `Qwen local does not support reasoning effort "${value}"`,
     'UNSUPPORTED_REASONING_EFFORT',
   )
 }
@@ -247,13 +234,15 @@ async function serializeToolContent(
   return content
 }
 
-/**
- * Serialize the conversation. `tool-result` blocks become standalone
- * `{role:'tool'}` messages; a mixed user message contributes its text/images
- * first and its tool results as separate wire messages after.
- */
+type LegacyToolResult = {
+  type: 'tool-result'
+  toolCallId: string
+  content: readonly ContentBlock[]
+}
+
+/** Keep the call id for both current DSH tool messages and older nested results. */
 async function serializeMessages(
-  messages: readonly Message[],
+  messages: GenerateOptions['messages'],
   readImage: QwenLocalAdapterOptions['readImage'],
   signal?: AbortSignal,
 ): Promise<Array<Record<string, unknown>>> {
@@ -267,7 +256,16 @@ async function serializeMessages(
       wire.push(serializeAssistant(message))
       continue
     }
-    const toolResults = message.content.filter((block) => block.type === 'tool-result')
+    if (message.role === 'tool') {
+      wire.push({
+        role: 'tool',
+        tool_call_id: message.toolCallId,
+        content: await serializeToolContent(message.content, readImage, signal),
+      })
+      continue
+    }
+    const blocks: readonly (ContentBlock | LegacyToolResult)[] = message.content
+    const toolResults = blocks.filter((block) => block.type === 'tool-result')
     const text = flattenText(message.content)
     if (text.length > 0 || toolResults.length === 0) {
       wire.push({
@@ -638,7 +636,7 @@ export class QwenLocalAdapter extends LlmAdapter {
     const body = await serializeRequest(options, this.config, options.signal)
     const payload = JSON.stringify(body)
     const headers: Record<string, string> = {
-      authorization: `Bearer ${this.config.apiKey}`,
+      ...(this.config.apiKey ? { authorization: `Bearer ${this.config.apiKey}` } : {}),
       'content-type': 'application/json',
       accept: 'text/event-stream',
       ...attributionHeaders(),
@@ -648,6 +646,7 @@ export class QwenLocalAdapter extends LlmAdapter {
     try {
       response = await fetch(`${this.config.baseURL}/chat/completions`, {
         method: 'POST',
+        redirect: 'error',
         headers,
         body: payload,
         signal: options.signal,
@@ -687,8 +686,8 @@ export class QwenLocalAdapter extends LlmAdapter {
 
 /** Register the adapter for the `qwen-local` provider route on `ctx.llm`. */
 export function apply(ctx: Context, config: QwenLocalPluginConfig = {}): void {
-  const baseURL = config.baseURL ?? process.env.QWEN_LOCAL_BASE_URL ?? DEFAULT_BASE_URL
-  const apiKey = config.apiKey ?? process.env.QWEN_LOCAL_API_KEY ?? DEFAULT_API_KEY
+  const baseURL = (config.baseURL ?? DEFAULT_BASE_URL).replace(/\/+$/, '')
+  const apiKey = config.apiKey ?? DEFAULT_API_KEY
   const models = config.models ?? DEFAULT_MODELS
   const defaultContextWindow = config.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW
   const defaultMaxTokens = config.defaultMaxTokens ?? DEFAULT_MAX_TOKENS

@@ -10,7 +10,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { HarnessBridge, observationTool, RetryEvidenceContext, disposeHostResources, nativeSessionHistory, gameToolConcurrencySafe, nativeToolContext, renderReceipt, mcpResultDecision, retireLiveFacts, measuredStream, abortableDelay, MinecraftEventInbox, deliverOperatorRequest, agentModelOptions, modelToolSchema } from './harness-bridge.mjs';
 import { connectionPreference, openHostConsole } from './harness-panel.mjs';
 import { HostLifecycle } from './harness-lifecycle.mjs';
-import { AutonomousContinuation, CoreGoalAdvice } from './harness-autonomy.mjs';
+import { AutonomousContinuation, AutonomousWake, CoreGoalAdvice } from './harness-autonomy.mjs';
 import { EvidenceReflection, installEvidenceReflection } from './harness-reflection.mjs';
 import { installImprovementContext } from './harness-improvement.mjs';
 import { MethodProgress, installMethodProgress } from './harness-method-progress.mjs';
@@ -103,6 +103,8 @@ async function startConfiguredAgent(ctx,config,onRuntime,binding) {
   if (config.enabled !== true) return;
   if (config.managedGoals !== undefined && typeof config.managedGoals !== 'boolean')
     throw Error('managedGoals must be true or false');
+  if (config.autonomousWake !== undefined && typeof config.autonomousWake !== 'boolean')
+    throw Error('autonomousWake must be true or false');
   if (config.managedGoals && config.serverPack && config.serverPack !== 'none')
     throw Error('托管任务适用于通用 Minecraft 连接。请关闭托管任务后使用专用服务器包。');
   const body = configuredBody(config, binding);
@@ -326,8 +328,14 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
   // DSH may dispose the goal service before this plugin during shutdown; status must still be writable.
   const currentGoal = () => { try { return handle ? ctx.goals.get(handle.agent) : undefined; } catch { return undefined; } };
   const advice = new CoreGoalAdvice(coreClient);
+  const selfWake = new AutonomousWake({ config, sessionId, continuation, advice, createMessage: createUserMessage });
+  wakeStats.autonomous = selfWake.stats;
   const adviceFrame = () => ({ goal: currentGoal(), execution: runtime.executionState?.(),
+    barrier: selfWake.enabled && runtime.pendingBarrier?.(), managedPending: selfWake.enabled && managedGoals?.hasPending(),
     ready: !paused && !shuttingDown && !lifetime.signal.aborted && runtime.status().connection?.ready === true });
+  const archived = () => ctx.get?.('workspaceRegistry')?.archivedSessionIds?.includes?.(sessionId) === true;
+  const wakeFrame = () => ({ ...adviceFrame(), agent: handle?.agent, agents: ctx.agents,
+    blocked: !!pendingGoalClose || bridge.closed || !!bridge.turnId || archived() });
   const hostLifecycle = (native = runtime.status()) => lifecycle.snapshot({ paused, stopped: lifetime.signal.aborted,
     state: handle?.agent.status, goal: currentGoal(), autonomy: continuation.snapshot(), connection: native.connection });
   // Merge: later writes (e.g. shutdown) must not erase wake/progress counters or the goodbye result.
@@ -390,6 +398,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
     experiments: () => experimentMonitor?.snapshot()??{schema:'agent-mc.experiments/v1',sampledAt:Date.now(),enabled:false,scope:'isolated-practice-only',jobs:[]},
     operatorAction: async action => {
       if (action === 'disconnect') {
+        selfWake.suspend();
         recovery?.reset();
         setPaused(true); continuation.suspend(); inbox.clear(); combatLoop?.stop?.(); combatLoop = undefined;
         if (handle) { await managedGoals?.suspend(handle.agent); ctx.goals.disarm(handle.agent); handle.agent.cancel({ kind: 'user', reason: 'Operator disconnected Minecraft' });
@@ -566,6 +575,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
     agentCtx.tools.guard(() => pendingGoalClose ? '本轮需要收尾。请根据已有回执简短说明，等待下一轮核对现场并调整方案，不继续调用工具。' : goalWrapUp.denial(currentGoal()));
     agentCtx.on('agent/pre-step', async (payload, next) => {
       if (paused) throw Error('Minecraft is paused');
+      if (!selfWake.admit(payload.messages, wakeFrame)) return { kind: 'reject' };
       continuation.bindArmed(currentGoal());
       const goal = currentGoal();
       if (!goalWrapUp.admit(payload, goal)) {
@@ -589,6 +599,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
       if(factContext)await factContext.prepare(payload);
       else await retireLiveFacts((payload.agent ?? handle?.agent).session, createUserMessage, ctx.sessionQuery, payload.signal);
       await abortableDelay(Math.max(0, (config.minStepIntervalMs ?? 3000) - (Date.now() - lastStep)), payload.signal);
+      if (!selfWake.admit(payload.messages, wakeFrame)) return { kind: 'reject' };
       const decision = await next();
       if (decision.kind === 'enter') {
         activeTurn = payload.turn;
@@ -618,6 +629,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
       if (event.type === 'goal/change' && ['block', 'blocked'].includes(event.data?.operation)) goalWrapUp.close(activeTurn, event.data.goal);
       if (event.type !== 'turn/end') return;
       lifecycle.ended(event.data.turn, event.data.reason);
+      if (['aborted', 'cancelled', 'error', 'max-tokens'].includes(event.data.reason?.kind)) selfWake.suspend();
       advice.sample({ ...adviceFrame(), facts: runtime.currentFacts() }, { endTurn: true });
       const reason = event.data.reason;
       if (reason?.kind === 'error' && /context|CONTEXT_WINDOW/i.test(`${reason.error?.code} ${reason.error?.message}`)) {
@@ -676,31 +688,36 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
       throw retryErr;
     }
   }
-  const archivedSessions = ctx.get?.('workspaceRegistry')?.archivedSessionIds;
-  const archivedSession = Array.isArray(archivedSessions) && archivedSessions.includes(sessionId);
+  const archivedSession = archived();
   if (archivedSession) {
     log.warn('Resumed DSH session %s is archived; DSH ArchivedSessionGate will reject every step (prompt-rejected / turn blocked) until unarchived or reset.', sessionId);
   }
   writeFileSync(sessionFile, sessionId);
   let activation = Promise.resolve();
   const activate = () => {
-    const pending = activation.then(activateOnce);
+    const epoch = selfWake.epoch;
+    const pending = activation.then(() => activateOnce(epoch));
     activation = pending.catch(() => {});
     return pending;
   };
-  const activateOnce = async () => {
-  if (paused || lifetime.signal.aborted) return;
+  const activateOnce = async epoch => {
+  const stopped = () => paused || shuttingDown || lifetime.signal.aborted ||
+    selfWake.enabled && (epoch !== selfWake.epoch || archived());
+  if (stopped()) return;
   const goalControlFile = join(conversationDir, 'operator-goal-control.json');
   await applyGoalControl(config.goalControl, { goals: ctx.goals, agent: handle.agent,
     read: () => existsSync(goalControlFile) ? JSON.parse(readFileSync(goalControlFile, 'utf8')) : null,
     write: value => { writeFileSync(goalControlFile + '.tmp', JSON.stringify(value) + '\n', { mode: 0o600 });
       renameSync(goalControlFile + '.tmp', goalControlFile); },
     flush: () => ctx.sessions.flush(handle.agent.session) });
+  if (stopped()) return;
   const heldGoal = currentGoal();
   const activated = continuation.hold?.goalId === heldGoal?.id && heldGoal?.phase === 'active'
     ? heldGoal : await activateConfiguredGoal(config, { goals: ctx.goals, agent: handle.agent,
       flush: () => ctx.sessions.flush(handle.agent.session) });
+  if (stopped()) return;
   continuation.bind(activated);
+  selfWake.bind(activated);
   // Explicit operator follow-ups are consumed once; never replay an already delivered request.
   const delivered = join(conversationDir, 'operator-request-id.txt');
   await deliverOperatorRequest(config.operatorRequest, {
@@ -753,13 +770,15 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
       wakeStats.seen += events.events?.length ?? 0; wakeStats.woken += important.length;
       inbox.add(important);
       continuation.wake(important.map(e => classifyWake(e, { selfNames: wakeNames, wakeOn }).category));
-      inbox.flush(handle.agent, currentGoal(), paused || lifetime.signal.aborted, createUserMessage);
+      const eventWake = inbox.flush(handle.agent, currentGoal(), paused || lifetime.signal.aborted || !!shuttingDown, createUserMessage);
       await bridge.boundary;
       continuation.bindArmed(currentGoal());
-      await continuation.tick({ goals: ctx.goals, agent: handle.agent,
-        ready: () => !paused && !lifetime.signal.aborted && !shuttingDown,
+      const resumed = await continuation.tick({ goals: ctx.goals, agent: handle.agent,
+        ready: () => !paused && !lifetime.signal.aborted && !shuttingDown && (!selfWake.enabled || adviceFrame().ready && !archived()),
         flush: () => ctx.sessions.flush(handle.agent.session),
         beforeResume: () => { guard.progress.reset(); noop.reset(); progressStats.closedBy = null; } });
+      // Native resumption, a real event, and a queued owner message all take priority.
+      if (selfWake.enabled && !resumed && !eventWake && !inbox.pending.length) selfWake.poll(wakeFrame());
       status({ state: handle.agent.status, goal: currentGoal(), ...(archivedSession ? { archivedSession: true } : {}), console: redactUrl(consoleServer?.url), tokens: lastTokens, triggerTokens: budget.triggerTokens, wake: wakeStats, progress: { ...progressStats, goalCalls: guard.calls, wrapUp: goalWrapUp.stats }, reflection:reflection.snapshot(), contextPresentation:factContext?.snapshot()??{mode:'legacy-snapshot-retirement'}, checkpointPresentation, events: condenser.stats, coreBudget });
     } catch (error) { if (!lifetime.signal.aborted && !shuttingDown) {
       if (!paused) lifecycle.failed('poll', error);

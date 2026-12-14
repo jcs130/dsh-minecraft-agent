@@ -32,6 +32,8 @@
     ".": "./lib/plugins/mc-harness.mjs",
     "./client": "./lib/client.js",
     "./managed": "./lib/plugins/managed-minecraft.mjs",
+    "./local-voice": "./lib/plugins/local-voice/producer.mjs",
+    "./qwen-local": "./lib/plugins/llm-qwen-local.mjs",
     "./harness2": "./lib/plugins/harness2.mjs",
     "./self-improvement": "./lib/plugins/self-improvement-plugin.mjs",
     "./locale/*.json": "./locales/*.json",
@@ -67,6 +69,9 @@
   "files": [
     "lib/plugins/mc-harness.mjs",
     "lib/plugins/managed-minecraft.mjs",
+    "lib/plugins/llm-qwen-local.mjs",
+    "lib/plugins/local-voice",
+    "docs/local-autonomy.md",
     "lib/plugins/managed-core.mjs",
     "lib/plugins/harness-managed-goals.mjs",
     "lib/plugins/harness-system1.mjs",

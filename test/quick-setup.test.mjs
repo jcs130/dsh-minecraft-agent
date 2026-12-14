@@ -132,6 +132,32 @@ test('explicit connect reuses DSH model/effort, true context limit and a stable 
   assert.equal(state.fields.hasLoginPassword,true);assert.equal((await readFile(join(c.dataDir,'server-login.password'),'utf8')),'private-fixture-secret');
   await assert.rejects(f.setup.configure(input),/SETUP_BUSY/);assert.equal(f.launches.length,1);
 });
+test('autonomous wake is opt-in and auto-start never clears a manual disconnect',async t=>{
+  const f=await fixture(t);
+  await f.setup.configure({...input,goal:'Find companions'});
+  await settled(f.setup);
+  assert.equal(f.launches[0].autonomousWake,false);
+  await f.setup.stop();
+  await f.setup.configure({...input,goal:'Find companions',continuousAutonomy:true,autoConnectOnStartup:true,autonomousWake:true});
+  await settled(f.setup);
+  assert.equal(f.launches[1].autonomousWake,true);
+  await f.setup.close();
+  const file=join(f.launches[1].dataDir,'connection-state.json');
+  const pause=JSON.stringify({schema:'mc-host-connection/v1',paused:true});
+  await writeFile(file,pause);
+  const next=await createQuickSetup(f.options);
+  t.after(()=>next.close());
+  assert.equal(next.snapshot().fields.autonomousWake,true);
+  next.resume();
+  assert.equal((await settled(next)).phase,'configured');
+  assert.equal(f.launches.length,2);
+  assert.equal(await readFile(file,'utf8'),pause);
+  next.connect();await settled(next);
+  assert.equal(f.launches.length,3);
+  assert.equal(JSON.parse(await readFile(file,'utf8')).paused,false);
+  assert.equal(f.launches.at(-1).autonomousWake,true);
+});
+
 test('restart keeps original data/session scope and defaults to no auto-connect unless opted in',async t=>{
   const f=await fixture(t);await f.setup.configure({...input,loginPassword:'another-secret'});await settled(f.setup);const old=f.launches[0];await f.setup.close();
   const calls=[];const next=await createQuickSetup({...f.options,selection:()=>({provider:'new-default',model:'new-model'}),launch:c=>{calls.push(c);return{ready:Promise.resolve(),async dispose(){}};}});

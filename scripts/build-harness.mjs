@@ -1,6 +1,12 @@
 import { mkdir, copyFile } from 'node:fs/promises';
 import { build } from 'esbuild';
-await mkdir('lib/plugins', { recursive: true });
+await mkdir('lib/plugins/local-voice', { recursive: true });
+for (const file of ['local-http.mjs', 'pcm.mjs', 'producer.mjs'])
+  await copyFile('src/local-voice/' + file, 'lib/plugins/local-voice/' + file);
+await build({
+  entryPoints: ['src/llm-qwen-local.ts'], outfile: 'lib/plugins/llm-qwen-local.mjs',
+  bundle: true, packages: 'external', format: 'esm', platform: 'node', target: 'node24',
+});
 await copyFile('src/managed-minecraft.mjs', 'lib/plugins/managed-minecraft.mjs');
 await copyFile('src/harness-plan-review.mjs','lib/plugins/harness-plan-review.mjs');
 await copyFile('src/harness-decision-review.mjs','lib/plugins/harness-decision-review.mjs');

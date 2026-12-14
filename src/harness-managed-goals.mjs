@@ -87,6 +87,12 @@ export function createManagedGoalDelivery({ ctx, client, runtime, tools, dataDir
   });
   return {
     taskTool,
+    // The delivery journal covers accepted jobs even between worker calls.
+    // A lost acknowledgement is unresolved until its terminal notice lands.
+    hasPending() {
+      for (const task of adapter.tasks.values()) if (task.owner === sessionId && !task.delivered) return true;
+      return false;
+    },
     register: agentCtx => registerManagedMinecraftTaskTool(agentCtx, adapter, taskSpec, sessionId),
     resume: agent => adapter.resume(agent),
     suspend: agent => adapter.suspend(agent),

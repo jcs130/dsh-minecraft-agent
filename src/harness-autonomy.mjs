@@ -1,12 +1,12 @@
 /** Translate native DSH lifecycle and SDK evidence into the shared core policies.
- * Their output only enters the next authorized DSH context. No dispatch or wake loop. */
+ * Keep advice for the next context separate from one-use idle cues. */
 export class CoreGoalAdvice {
   constructor(core) { this.core = core; }
 
-  // A presentation hint only. The SDK owns admission, durable receipts and result lookup.
+  // The SDK owns action admission, durable receipts and result lookup.
   // Pause or goal replacement cannot settle an outstanding action in this body run.
   isPendingBody(receipt) {
-    return !!this.pendingBody && receipt?.kind === 'task' && this.pendingBody.id === receipt.id
+    return !!this.pendingBody && receipt?.kind === 'task' && (!this.pendingBody.id || this.pendingBody.id === receipt.id)
       && this.pendingBody.requestId === receipt.evidence?.requestId;
   }
 
@@ -19,7 +19,7 @@ export class CoreGoalAdvice {
     if (!requestId || !receipt.id) return;
     const pending = this.pendingBody;
     if (pending && !this.isPendingBody(receipt)) return;
-    if (receipt.terminal && status !== 'unknown' && status !== 'accepted') {
+    if (receipt.terminal && status && status !== 'unknown' && status !== 'accepted') {
       this.pendingBody = undefined;
     } else if ((submitted || pending) && (status === 'unknown' || status === 'accepted')) {
       this.pendingBody = { run: execution.run, generation: execution.generation, id: receipt.id,
@@ -42,9 +42,18 @@ export class CoreGoalAdvice {
   }
 
   observe(frame, name, args, result, read) {
-    if (name.endsWith('_body')) this.trackBody(frame.execution, result.execution, args.op === 'act');
+    if (name.endsWith('_body')) {
+      this.trackBody(frame.execution, result.execution, args.op === 'act');
+      // HarnessBridge can lose the MCP acknowledgement before learning a task id.
+      // Keep the original request for reconciliation, never infer success or replay.
+      if (!this.pendingBody && frame.execution && ['act', 'stop'].includes(args.op)
+        && result.data?.status === 'unknown' && result.data.retryAllowed === false && result.data.requestId)
+        this.pendingBody = { run: frame.execution.run, generation: frame.execution.generation,
+          requestId: result.data.requestId, unknown: true };
+    }
     const state = this.scope(frame.goal, frame.execution, frame.ready);
     if (!state) return;
+    state.wake = undefined;
     if (this.core.acceptedIdleWork?.(name, args, result)) {
       state.idle?.reset();
       state.cue = undefined;
@@ -61,20 +70,27 @@ export class CoreGoalAdvice {
     } else state.signal = { kind: 'interrupted' };
   }
 
-  sample({ goal, execution, ready, facts, nowMs = Date.now() }, { endTurn = false, events = [] } = {}) {
+  busy({ execution, barrier, managedPending }) {
+    return !!this.pendingBody || !!barrier || !!managedPending || !execution ||
+      [execution.activeCount, execution.detachedCount, execution.pendingCalls, execution.pendingTactics].some(count => count !== 0);
+  }
+
+  sample(frame, { endTurn = false, events = [] } = {}) {
+    const { goal, execution, ready, facts, nowMs = Date.now() } = frame;
     const state = this.scope(goal, execution, ready);
     for (const event of events) {
       if (event.execution?.terminal && (!event.run || event.run === execution?.run)) this.trackBody(execution, event.execution);
     }
     if (!state) return;
-    const busy = !!this.pendingBody ||
-      [execution.activeCount, execution.detachedCount, execution.pendingCalls, execution.pendingTactics].some(count => count !== 0);
+    const busy = this.busy(frame);
     if (busy || events.some(event => this.core.idleTaskEffect?.(event))) {
       state.idle?.reset();
       state.cue = undefined;
       state.correction = undefined;
     }
-    state.cue = state.idle?.sample({ nowMs, ready, busy }) ?? state.cue;
+    const cue = state.idle?.sample({ nowMs, ready, busy });
+    state.cue = cue ?? state.cue;
+    state.wake = !endTurn && cue ? { cue, revision: goal.revision, execution: execution.revision } : undefined;
     const work = this.core.currentIdleWork?.(facts, nowMs);
     const stage = work?.goal;
     const progress = stage && stage.total > 0 ? { progress: stage.completed, target: stage.total } : {};
@@ -94,6 +110,15 @@ export class CoreGoalAdvice {
       state.lastStage = stage && { slot: stage.slot, completed: stage.completed };
       state.signal = undefined;
     }
+  }
+
+  takeIdleCue(frame) {
+    const state = this.scope(frame.goal, frame.execution, frame.ready);
+    const wake = state?.wake;
+    if (!wake) return;
+    state.wake = undefined;
+    if (!this.busy(frame) && wake.revision === frame.goal.revision && wake.execution === frame.execution.revision)
+      return wake.cue;
   }
 
   snapshot({ goal, execution, ready }) {
@@ -122,6 +147,58 @@ export function autonomyPolicy(config = {}) {
 
 export function nativeGoalRounds(config = {}) {
   return autonomyPolicy(config).continuous ? autonomyPolicy(config).roundWindow : config.maxGoalRounds ?? 40;
+}
+
+/** An idle cue is a host notice on the configured agent, never a new objective,
+ * user instruction, game event or task. The native goal driver owns round one. */
+export class AutonomousWake {
+  epoch = 0;
+  constructor({ config, sessionId, continuation, advice, createMessage }) {
+    this.objective = config.goal?.trim();
+    this.enabled = config.autonomousWake === true && continuation.policy.continuous && !!this.objective;
+    Object.assign(this, { sessionId, continuation, advice, createMessage });
+    this.stats = { enabled: this.enabled, sent: 0 };
+  }
+  bind(goal) {
+    this.goalId = this.enabled && goal?.objective?.trim() === this.objective ? goal.id : undefined;
+  }
+  suspend() { this.epoch++; this.goalId = undefined; this.notice = undefined; }
+  eligible(frame) {
+    const { agent, agents, goal, execution, ready, blocked } = frame;
+    if (!this.goalId || !ready || blocked || this.continuation.hold || !this.continuation.owns(goal)
+      || goal.id !== this.goalId || goal.objective?.trim() !== this.objective
+      || goal.phase !== 'active' || goal.activation !== 'armed' || goal.roundsStarted >= goal.maxGoalRounds
+      || !Number.isSafeInteger(goal.revision) || !execution?.run || !Number.isSafeInteger(execution.generation)
+      || execution.phase !== 'started' || this.advice.busy(frame)) return false;
+    return agent?.id === this.sessionId && agent.session.id === this.sessionId &&
+      agents.get(this.sessionId) === agent && agents.roots?.().includes(agent) &&
+      !agents.list().some(child => child.status !== 'idle' && agents.isOwnedBy(child.id, agent));
+  }
+  poll(frame) {
+    const cue = this.advice.takeIdleCue(frame);
+    const { agent, goal, execution } = frame;
+    if (!['initial', 'retry'].includes(cue) || agent?.status !== 'idle'
+      || agent.inbox?.nextStep?.length !== 0 || agent.inbox?.nextTurn?.length !== 0 || !this.eligible(frame)) return false;
+    const message = this.createMessage({
+      source: { kind: 'mc-autonomy', form: 'notice', summary: 'Minecraft idle readiness ' + cue },
+      content: [{ type: 'text', text: '宿主空闲提示。仅按已授权的当前目标核对现场、在途任务和原始回执。没有新的玩家指令，未确认的动作不得重发。' }],
+    });
+    this.notice = { id: message.id, revision: goal.revision, run: execution.run, generation: execution.generation,
+      executionRevision: execution.revision };
+    agent.steer(message);
+    this.stats.sent++;
+    this.stats.lastCue = cue;
+    this.stats.lastAt = new Date(frame.nowMs ?? Date.now()).toISOString();
+    return true;
+  }
+  // The queue may have been claimed just before a pause, replacement or shutdown.
+  admit(messages, readFrame) {
+    if (!messages?.length || messages.some(message => message.source?.kind !== 'mc-autonomy')) return true;
+    const notice = this.notice, frame = readFrame();
+    return !!notice && messages.length === 1 && messages[0].id === notice.id && this.eligible(frame)
+      && notice.revision === frame.goal.revision && notice.run === frame.execution.run
+      && notice.generation === frame.execution.generation && notice.executionRevision === frame.execution.revision;
+  }
 }
 
 /** Same goal/session; extend native finite windows, never reset cumulative rounds.
