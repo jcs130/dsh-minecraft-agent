@@ -11,13 +11,14 @@ import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection';
 import { GoalService } from '@deepseek-ai/dsh-goal';
 import * as roundDriver from '@deepseek-ai/dsh-goal-round-driver';
 import * as sdk from 'agent-mc-world/client';
-import { AutonomousContinuation, AutonomousWake, CoreGoalAdvice } from '../src/harness-autonomy.mjs';
-import { activateConfiguredGoal } from '../src/harness-goal.mjs';
+import { AutonomousContinuation, AutonomousWake, CoreGoalAdvice, readAutonomyState } from '../src/harness-autonomy.mjs';
+import { activateConfiguredGoal, stageFollowup, settleHostGoal } from '../src/harness-goal.mjs';
+import { configuredBody } from '../src/harness-composition.mjs';
 import { createManagedGoalDelivery } from '../src/harness-managed-goals.mjs';
 
 const owner = 'owner';
 function fixture(options = {}, core = sdk) {
-  const config = { goal: 'Collect wood', autonomousWake: true, ...options };
+  const config = { goal: 'Collect wood', autonomy: { mode: 'continuous' }, autonomousWake: true, ...options };
   const goal = { id: 'initial', objective: 'Collect wood', activation: 'armed', phase: 'active',
     revision: 1, roundsStarted: 1, maxGoalRounds: 40 };
   const execution = { run: 'run', generation: 1, phase: 'started', revision: 'a',
@@ -88,7 +89,7 @@ test('the public SDK provides one idle cue and one retry on the existing session
 
 test('default off, bounded, missing or different configured objective and missing SDK cannot grant authority', async () => {
   for (const options of [{ autonomousWake: undefined }, { autonomousWake: false }, { autonomousWake: 'true' },
-    { autonomy: { mode: 'bounded' } }, { goal: '  ' }, { goal: 'another' }]) {
+    { autonomy: undefined }, { autonomy: { mode: 'bounded' } }, { goal: '  ' }, { goal: 'another' }]) {
     assert.equal(fixture(options).poll(90_000), false);
   }
   assert.equal(fixture({}, {}).poll(90_000), false);
@@ -101,6 +102,173 @@ test('default off, bounded, missing or different configured objective and missin
       assert.equal(await activateConfiguredGoal(f.config, { goals: { get: () => settled } }), settled);
     }
   }
+});
+
+function activity(now, mode = 'idle', nativePending = false, scopeId = 'level-1') {
+  return { decisionStability: { sampledAtMs: now, identity: scopeId, guards: { pending: false, nativePending } },
+    performanceActivity: { observedAt: now, scopeId, mode } };
+}
+
+for (const kind of ['mineflayer', 'numen', 'maid']) {
+  test(kind + ' public SDK native work cancels a claimed idle notice with no host-side execution', async t => {
+    if (!sdk.createBodyAdapterWorld) return t.skip('Pre-adapter SDK');
+    const f = fixture(), dir = await mkdtemp(join(tmpdir(), 'dsh-native-work-'));
+    const identity = { kind, bodyId: kind + '-1', ownerId: owner, generation: 'g1',
+      world: { serverId: 'fixture', worldKey: 'test:village', dimension: 'overworld' },
+      scope: { realm: 'fixture', account: owner, agent: kind } };
+    let workPending = false;
+    const adapter = { kind, identity: () => identity, lifecycle: () => 'ready',
+      capabilities: () => ({ kind, protocol: sdk.BODY_PROTOCOL, actions: {}, nativeActions: [] }),
+      async spawn() {}, async destroy() {}, subscribe: () => () => {},
+      async snapshot() { return { sampledAt: new Date().toISOString(), position: {x:1,y:66,z:2},
+        lifeState:'alive', food:20, health:20, dimension:'overworld', workPending }; } };
+    const body = configuredBody({dataDir:dir}, {adapter, bodyId:identity.bodyId, serverId:'fixture'});
+    const runtime = body.create(sdk, {dataDir:body.dataDir, log:sdk.nullLogger(),
+      cfg:{...structuredClone(sdk.MINECRAFT_CLIENT_DEFAULTS),enabled:true,host:'fixture.invalid',username:'AdapterQA'}});
+    const refresh = async () => {
+      await runtime.refreshFacts(AbortSignal.timeout(3000));
+      Object.assign(f.frame, readAutonomyState(runtime, body.injected));
+      f.frame.nowMs = Date.now();
+    };
+    try {
+      t.mock.timers.enable({ apis:['Date'], now:Date.now() });
+      await runtime.connect();
+      await refresh();
+      if (!f.frame.facts?.decisionStability?.guards || !('nativePending' in f.frame.facts.decisionStability.guards))
+        return t.skip('SDK without native work projection');
+      assert.equal(f.frame.ready, true);
+      assert.equal(f.frame.execution.activeCount, 0);
+      f.advice.sample(f.frame);
+      t.mock.timers.tick(90_000);
+      workPending = true;
+      await refresh();
+      assert.equal(f.frame.facts.decisionStability.guards.nativePending, true);
+      assert.equal(f.frame.facts.performanceActivity.mode, 'busy');
+      f.advice.sample(f.frame);
+      assert.equal(f.wake.poll(f.frame), false);
+      workPending = false;
+      await refresh();
+      f.advice.sample(f.frame);
+      t.mock.timers.tick(90_000);
+      await refresh();
+      f.advice.sample(f.frame);
+      assert.equal(f.wake.poll(f.frame), true);
+      workPending = true;
+      await refresh();
+      assert.equal(f.wake.admit(f.sent, () => f.frame), false);
+    } finally {
+      await runtime.disconnect();
+      await rm(dir,{recursive:true,force:true,maxRetries:5});
+    }
+  });
+}
+
+test('only a standing objective continues on the native driver after a game stage closes', async () => {
+  const root = new Context(), agents = new Map();
+  const services = await root.plugin({ name:'stage-services', apply(ctx) {
+    ctx.provide('agents', {get:id=>agents.get(id),list:()=>[...agents.values()],
+      withoutInitiator:fn=>fn(),currentInitiator:()=>undefined});
+    new SessionStore(ctx);
+    new SessionProjectionRegistry(ctx);
+  } }).await();
+  const goals = await root.plugin(GoalService).await(), driver = await root.plugin(roundDriver).await();
+  try {
+    for (const continuous of [true, false]) {
+      const id = 'stage-' + continuous, queued = [];
+      const agent = {id, status:'idle', session:root.sessions.create(id), inbox:{nextTurn:[],nextStep:[]},
+        followup(message){queued.push(message);this.inbox.nextTurn.push(message);} };
+      agents.set(id, agent);
+      const config = continuous ? {goal:'Live in the village', autonomy:{mode:'continuous'}} : {goal:'Visit the shop'};
+      const ports = {agent,goals:root.goals,flush:()=>root.sessions.flush(agent.session)};
+      const first = await activateConfiguredGoal(config,ports);
+      const continuation = new AutonomousContinuation({config});
+      continuation.bind(first);
+      await setImmediate();
+      agent.status = 'running';
+      agent.session.append('user/message',agent.inbox.nextTurn.shift(),{surfaceOp:'append'});
+      const goal = root.goals.get(agent);
+      const stage = {structuredContent:{meta:{goalClosure:{phase:'closed',semanticGoalVerified:false}}}};
+      const state = {before:goal,goal,continuous:continuation.owns(goal)};
+      for (const changed of [{phase:'paused'},{id:'other'},{revision:goal.revision+1},{activation:'disarmed'}])
+        assert.equal(stageFollowup(stage,{...state,goal:{...goal,...changed}}),undefined);
+      assert.equal(stageFollowup({isError:true,...stage},state),undefined);
+      assert.equal(stageFollowup({structuredContent:{data:{status:'reported'}}},state),undefined);
+      const next = stageFollowup(stage,state);
+      if (continuous) assert.match(next.notice,/自主选下一件/);
+      agent.session.append('turn/end',{turn:1,reason:{kind:'stop'}});
+      agent.status = 'idle';
+      if (next.complete) settleHostGoal('stage closed','complete',ports);
+      root.emit('agent/status',{agent,status:'idle'});
+      await setImmediate();
+      assert.equal(root.goals.get(agent).phase,continuous?'active':'complete');
+      assert.deepEqual(queued.map(m=>[m.source.goalId,m.source.round]),
+        continuous?[[first.id,1],[first.id,2]]:[[first.id,1]]);
+    }
+  } finally { await driver.dispose(); await goals.dispose(); await services.dispose(); }
+});
+
+test('native work and SDK activity suppress idle even with zero host counters and no task receipt', () => {
+  for (const change of [
+    x => { x.decisionStability.guards.nativePending = true; },
+    x => { x.decisionStability.guards.pending = true; },
+    x => { x.decisionStability.guards.nativePending = null; delete x.performanceActivity; },
+    x => { x.performanceActivity.mode = 'busy'; },
+    x => { x.performanceActivity.mode = 'travel'; },
+    x => { x.performanceActivity.observedAt = 0; },
+    x => { x.performanceActivity.scopeId = 'another'; },
+  ]) {
+    const f = fixture();
+    f.frame.facts = activity(90_000);
+    change(f.frame.facts);
+    assert.equal(f.poll(90_000), false, String(change));
+    assert.equal(f.advice.snapshot(f.frame).idleCue, undefined);
+    f.frame.facts = activity(91_000);
+    assert.equal(f.poll(91_000), false);
+    f.frame.facts = activity(181_000);
+    assert.equal(f.poll(181_000), true);
+    assert.equal(f.sent.length, 1);
+  }
+});
+
+test('SDK work discovered between sample, steer and final admission invalidates the old notice', () => {
+  for (const when of ['sample', 'steer', 'admit']) {
+    const f = fixture();
+    f.frame.facts = activity(90_000);
+    f.sample(90_000);
+    const busy = () => ({ ...f.frame, facts: activity(90_000, 'busy', true) });
+    if (when === 'sample') assert.equal(f.wake.poll(busy()), false);
+    if (when === 'steer') assert.equal(f.wake.poll(f.frame, busy), false);
+    if (when === 'admit') {
+      assert.equal(f.wake.poll(f.frame), true);
+      f.agent.status = 'running';
+      assert.equal(f.wake.admit(f.sent, () => f.frame), true);
+      assert.equal(f.wake.admit(f.sent, busy), false);
+      assert.equal(f.wake.admit(f.sent, () => f.frame), false);
+      assert.equal(f.wake.admit([{source:{kind:'user'}}], busy), true);
+    } else {
+      assert.equal(f.wake.poll(f.frame), false);
+      assert.equal(f.sent.length, 0);
+    }
+  }
+});
+
+test('Mineflayer performance and queue evidence fence idle without adapter-specific guards', () => {
+  for (const facts of [
+    {performanceActivity:{mode:'travel',observedAt:90_000}},
+    {performanceActivity:{mode:'busy',observedAt:90_000}},
+    {liveQueue:{observedAt:90_000,running:null,waiting:[{id:3}]}},
+    {liveQueue:{observedAt:90_000,running:null,waiting:[],hold:'pending'}},
+    {liveQueue:{observedAt:90_000,running:{id:2},waiting:[]}},
+  ]) {
+    const f=fixture();
+    f.frame.facts=facts;
+    assert.equal(f.poll(90_000),false);
+  }
+  const f=fixture();
+  f.frame.facts={decisionStability:{guards:{body:[false,null]}},
+    performanceActivity:{mode:'idle',observedAt:90_000},
+    liveQueue:{running:null,waiting:[],hold:null,observedAt:90_000}};
+  assert.equal(f.poll(90_000),true);
 });
 
 test('real events, active work and changed ownership take precedence even after the poll sampled its cue', () => {

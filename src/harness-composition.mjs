@@ -25,6 +25,7 @@ export function configuredBody(config, binding) {
   const scope = binding && createHash('sha256')
     .update(JSON.stringify([binding.adapter.kind, binding.serverId, binding.bodyId])).digest('hex');
   return {
+    injected: !!binding,
     dataDir: scope ? join(profile, 'adapters', scope) : profile,
     async ready(runtime) {
       // Injected worlds publish connectionReadiness through SDK status and may have no operator console.

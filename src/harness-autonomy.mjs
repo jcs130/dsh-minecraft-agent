@@ -1,3 +1,28 @@
+// status().facts is the complete SDK view. In particular some currentFacts()
+// versions omit performanceActivity even when they expose decisionStability.
+export function readAutonomyState(runtime, injected = false) {
+  const { connection, phase, run, facts } = runtime.status();
+  const execution = runtime.executionState?.();
+  return { execution, facts, injected, barrier: runtime.pendingBarrier?.(),
+    ready: connection?.ready === true && phase === 'started' && !!execution && execution.run === run };
+}
+
+function activityBlocksIdle({ facts, injected, nowMs = Date.now() }) {
+  const decision = facts?.decisionStability, guards = decision?.guards;
+  const activity = facts?.performanceActivity, queue = facts?.liveQueue;
+  const recent = at => Number.isFinite(at) && nowMs - at >= -1000 && nowMs - at <= 5000;
+  if (facts === null || queue && (!recent(queue.observedAt) || queue.running || queue.hold || queue.waiting?.length !== 0))
+    return true;
+  // Adapter snapshots are cached. Unknown native work and stale samples cannot
+  // establish idleness. Mineflayer publishes a separate performance scope.
+  if (injected || (guards && Object.hasOwn(guards, 'nativePending'))) {
+    if (guards?.pending !== false || guards.nativePending !== false || !activity ||
+        !decision.identity || activity.scopeId !== decision.identity ||
+        decision.sampledAtMs !== activity.observedAt) return true;
+  }
+  return !!activity && (activity.mode !== 'idle' || !recent(activity.observedAt));
+}
+
 /** Translate native DSH lifecycle and SDK evidence into the shared core policies.
  * Keep advice for the next context separate from one-use idle cues. */
 export class CoreGoalAdvice {
@@ -90,9 +115,20 @@ export class CoreGoalAdvice {
     return checkedPending;
   }
 
-  busy({ execution, barrier, managedPending }) {
-    return !!this.pendingBody || !!barrier || !!managedPending || !execution ||
+  busy({ execution, barrier, managedPending, facts }) {
+    const guards = facts?.decisionStability?.guards;
+    return guards?.pending === true || guards?.nativePending === true ||
+      !!this.pendingBody || !!barrier || !!managedPending || !execution ||
       [execution.activeCount, execution.detachedCount, execution.pendingCalls, execution.pendingTactics].some(count => count !== 0);
+  }
+
+  // A performance reading can veto an idle notice without revoking an
+  // authorized owner's ability to resolve a busy inventory or read a receipt.
+  idleBlocked(frame) { return this.busy(frame) || activityBlocksIdle(frame); }
+
+  invalidateIdle(frame) {
+    const state = this.scope(frame.goal, frame.execution, frame.ready);
+    if (state) this.resetIdle(state);
   }
 
   sample(frame, { endTurn = false, events = [] } = {}) {
@@ -102,7 +138,10 @@ export class CoreGoalAdvice {
       if (event.execution?.terminal && (!event.run || event.run === execution?.run)) this.trackBody(execution, event.execution);
     }
     if (!state) return;
-    const busy = this.busy(frame);
+    const busy = this.idleBlocked(frame);
+    const scope = facts?.performanceActivity?.scopeId;
+    if (state.activityScope !== undefined && state.activityScope !== scope) this.resetIdle(state);
+    state.activityScope = scope;
     if (busy || events.some(event => this.core.idleTaskEffect?.(event))
       || state.wake && (state.wake.revision !== goal.revision || state.wake.execution !== execution.revision)) {
       this.resetIdle(state);
@@ -143,7 +182,8 @@ export class CoreGoalAdvice {
     const state = this.scope(frame.goal, frame.execution, frame.ready);
     const wake = state?.wake;
     if (!wake || state.atBoundary) return;
-    if (this.busy(frame) || wake.revision !== frame.goal.revision || wake.execution !== frame.execution.revision)
+    if (this.idleBlocked(frame) || state.activityScope !== frame.facts?.performanceActivity?.scopeId ||
+        wake.revision !== frame.goal.revision || wake.execution !== frame.execution.revision)
       return this.resetIdle(state);
     state.wake = undefined;
     // The SDK owns retry timing. Exclude time that a cue spent waiting for
@@ -165,7 +205,8 @@ export class CoreGoalAdvice {
 /** Host continuation policy. No model loop, game actions or fabricated success. */
 export function autonomyPolicy(config = {}) {
   const value = config.autonomy ?? {};
-  const mode = value.mode ?? (config.maxGoalCalls !== undefined || config.maxGoalRounds !== undefined ? 'bounded' : 'continuous');
+  // Neither an ordinary objective nor an idle reminder is standing permission.
+  const mode = value.mode ?? 'bounded';
   if (!['continuous', 'bounded'].includes(mode)) throw Error('Invalid autonomy mode');
   const integer = (n, fallback, min, max) => {
     n ??= fallback;
@@ -209,10 +250,18 @@ export class AutonomousWake {
       agents.get(this.sessionId) === agent && agents.roots?.().includes(agent) &&
       !agents.list().some(child => child.status !== 'idle' && agents.isOwnedBy(child.id, agent));
   }
-  poll(frame) {
+  canSteer(frame) {
+    return frame.agent?.status === 'idle' && frame.agent.inbox?.nextStep?.length === 0 &&
+      frame.agent.inbox?.nextTurn?.length === 0 && this.eligible(frame);
+  }
+  poll(frame, readFrame = () => frame) {
     const { agent, goal, execution } = frame;
-    if (agent?.status !== 'idle'
-      || agent.inbox?.nextStep?.length !== 0 || agent.inbox?.nextTurn?.length !== 0 || !this.eligible(frame)) return false;
+    if (this.advice.idleBlocked(frame)) {
+      this.advice.invalidateIdle(frame);
+      this.notice = undefined;
+      return false;
+    }
+    if (!this.canSteer(frame)) return false;
     const cue = this.advice.takeIdleCue(frame);
     if (!['initial', 'retry'].includes(cue)) return false;
     const message = this.createMessage({
@@ -220,7 +269,13 @@ export class AutonomousWake {
       content: [{ type: 'text', text: '宿主空闲提示。仅按已授权的当前目标核对现场、在途任务和原始回执。没有新的玩家指令，未确认的动作不得重发。' }],
     });
     this.notice = { id: message.id, revision: goal.revision, run: execution.run, generation: execution.generation,
-      executionRevision: execution.revision };
+      executionRevision: execution.revision, scope: frame.facts?.performanceActivity?.scopeId, agent };
+    const latest = readFrame();
+    if (!this.canSteer(latest) || !this.admit([message], () => latest)) {
+      this.advice.invalidateIdle(latest);
+      this.notice = undefined;
+      return false;
+    }
     agent.steer(message);
     this.stats.sent++;
     this.stats.lastCue = cue;
@@ -231,9 +286,16 @@ export class AutonomousWake {
   admit(messages, readFrame) {
     if (!messages?.length || messages.some(message => message.source?.kind !== 'mc-autonomy')) return true;
     const notice = this.notice, frame = readFrame();
-    return !!notice && messages.length === 1 && messages[0].id === notice.id && this.eligible(frame)
+    if (!notice || messages.length !== 1 || messages[0].id !== notice.id) return false;
+    const allowed = this.eligible(frame) && frame.agent === notice.agent && !this.advice.idleBlocked(frame)
+      && notice.scope === frame.facts?.performanceActivity?.scopeId
       && notice.revision === frame.goal.revision && notice.run === frame.execution.run
       && notice.generation === frame.execution.generation && notice.executionRevision === frame.execution.revision;
+    if (!allowed) {
+      this.advice.invalidateIdle(frame);
+      this.notice = undefined;
+    }
+    return allowed;
   }
 }
 

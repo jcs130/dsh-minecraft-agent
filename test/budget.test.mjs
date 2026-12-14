@@ -111,7 +111,8 @@ test('host wires the guards: lean tools, overflow retry, signals and stopped sta
   assert.match(src, /status\(\{ state: 'stopped', stopped: true/);
   assert.doesNotMatch(src, /\?\? 2000/);
   assert.match(src, /chat\.check\(spec\.name, args\)/);
-  assert.match(src, /gameGoalCompletesSession\(value, \{ continuous: continuation\.owns\(currentGoal\(\)\) \}\)/);
+  assert.match(src, /stageFollowup\(value, \{ before, goal: readGoal, continuous: continuation\.owns\(readGoal\) \}\)/);
+  assert.match(src, /if \(stage\?\.complete\) closeSessionGoal\('in-game goal closed', 'complete'\)/);
 });
 
 test('wake filter offers public conversation and suppresses countdowns, self and system chat', async () => {
