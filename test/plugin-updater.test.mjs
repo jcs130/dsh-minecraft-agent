@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -139,7 +139,7 @@ test('updater checks, verifies SHA-256, stops running body, installs via pluginM
     stopRunning: async () => { callOrder.push('stop'); },
     pluginManager: {
       async installBundle(spec, opts) {
-        callOrder.push(`install:${opts.activate}`);
+        callOrder.push(`install:${opts.enabled}`);
         assert.equal(existsSync(spec), true);
         return { application: 'restart-required', restartReason: 'package-moved' };
       },
@@ -151,7 +151,7 @@ test('updater checks, verifies SHA-256, stops running body, installs via pluginM
   assert.equal(goodRes.installedVersion, '0.3.0-rc.34');
   assert.equal(goodRes.restartRequired, true);
 
-  // 3. Missing pluginManager still verifies download and surfaces manual command.
+  // 3. Missing pluginManager still verifies the local download and stays in this DSH profile.
   const manualUpdater = createPluginUpdater({
     directory: join(dir, 'manual'),
     currentVersion: '0.3.0-rc.33',
@@ -161,7 +161,8 @@ test('updater checks, verifies SHA-256, stops running body, installs via pluginM
   const manualRes = await manualUpdater.install();
   assert.equal(manualRes.phase, 'manual-required');
   assert.equal(existsSync(manualRes.downloadedPath), true);
-  assert.match(manualRes.manualCommand, /^npm install -g https:\/\/github\.com\//);
+  assert.match(manualRes.manualCommand, /当前 DSH.*添加插件/);
+  assert.doesNotMatch(manualRes.manualCommand, /npm install|--profile|https:/);
 
   // 4. maybeAutoCheck skips auto-install when busy or when autoInstallUpdates is false.
   let busyInstalls = 0;
@@ -176,4 +177,89 @@ test('updater checks, verifies SHA-256, stops running body, installs via pluginM
   assert.equal(busyInstalls, 0);
   await autoUpdater.maybeAutoCheck({ autoCheckUpdates: true, autoInstallUpdates: true, isBusy: () => true });
   assert.equal(busyInstalls, 0);
+});
+
+const bytes = Buffer.from('isolated DSH test archive');
+const digest = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+function release(version) {
+  const name = `jcs130-dsh-minecraft-agent-${version}.tgz`;
+  return { tag_name: 'v' + version, prerelease: false,
+    assets: [{ name, digest, browser_download_url: 'https://github.com/test/' + name }] };
+}
+async function directory(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-check-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('channels isolate cached and concurrent checks, re-check the selected version and never trust a mismatched tag', async t => {
+  const wrong = release('4.0.0');
+  wrong.assets = release('0.1.0').assets;
+  const rows = [wrong, release('3.0.0-rc.1'), release('2.0.0')];
+  let downloads = 0;
+  const updater = createPluginUpdater({ directory: await directory(t), currentVersion:'1.0.0',
+    fetchImpl: async url => {
+      if (url.endsWith('.tgz')) { downloads++; return new Response(bytes); }
+      return Response.json(rows);
+    },
+  });
+  const [preview, stable] = await Promise.all([updater.check(), updater.check({channel:'stable'})]);
+  assert.equal(preview.latest.version, '3.0.0-rc.1');
+  assert.equal(stable.latest.version, '2.0.0');
+  assert.equal((await updater.check()).channel, 'prerelease');
+  const changed = await updater.install({channel:'stable',version:preview.latest.version});
+  assert.match(changed.error, /变更/);
+  assert.equal(changed.latest.version, '2.0.0');
+  assert.equal(downloads, 0);
+  await assert.rejects(updater.check({channel:'invalid'}), /INVALID_PROFILE/);
+});
+
+test('pending restart belongs only to the originating profile and loaded version, including after errors', async t => {
+  const dir = await directory(t), other = await directory(t);
+  let installs = 0, fail = false;
+  const opts = { directory:dir, currentVersion:'1.0.0',
+    fetchImpl:async url => fail ? new Response(null,{status:503})
+      : url.endsWith('.tgz') ? new Response(bytes) : Response.json([release('2.0.0')]),
+    pluginManager:{ async installBundle(){ installs++; return { application:'restart-required',version:'2.0.0' }; } },
+  };
+  const result = await createPluginUpdater(opts).install();
+  assert.equal(result.updateAvailable, false);
+  assert.equal(result.installing, false);
+  await copyFile(join(dir,'update-state.json'), join(other,'update-state.json'));
+  assert.equal(createPluginUpdater({...opts,directory:other}).status().restartRequired, false);
+  for (const currentVersion of ['0.9.0','2.0.0','3.0.0']) {
+    assert.equal(createPluginUpdater({...opts,currentVersion}).status().restartRequired, false);
+  }
+  const updater = createPluginUpdater(opts);
+  assert.equal(updater.status().phase, 'restart-required');
+  fail = true;
+  const checked = await updater.check({force:true});
+  assert.match(checked.error, /503/);
+  assert.equal(checked.phase, 'restart-required');
+  fail = false;
+  assert.equal((await updater.install()).restartRequired, true);
+  assert.equal((await updater.check({force:true})).error, null);
+  assert.equal(installs, 1);
+});
+
+test('missing checksum, failed teardown and wrong installed version fail closed, a valid retry works', async t => {
+  const row=release('2.0.0');
+  delete row.assets[0].digest;
+  let installs=0, canStop=false;
+  const updater=createPluginUpdater({directory:await directory(t),currentVersion:'1.0.0',
+    fetchImpl:async url=>url.endsWith('.tgz')?new Response(bytes):Response.json([row]),
+    stopRunning:async()=>{ if(!canStop)throw Error('teardown failed'); },
+    pluginManager:{ async installBundle(){ return {application:'applied',version:++installs===1?'1.0.0':'2.0.0'}; } },
+  });
+  assert.match((await updater.install()).error,/SHA-256/);
+  row.assets[0].digest=digest;
+  assert.match((await updater.install()).error,/teardown failed/);
+  assert.equal(installs,0);
+  assert.match((await updater.install({isBusy:()=>true})).error,/先停止/);
+  canStop=true;
+  assert.match((await updater.install()).error,/不符/);
+  assert.equal(updater.status().installedVersion,null);
+  assert.equal((await updater.install()).phase,'applied');
+  assert.equal((await updater.install()).updateAvailable,false);
+  assert.equal(installs,2);
 });

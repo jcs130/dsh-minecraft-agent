@@ -1,12 +1,17 @@
 # DSH Desktop 与实验室
 
-插件的 npm 公开版本为 **0.3.0-rc.26**，精确依赖核心 **0.5.7-rc.153**。本文也适用于从本地归档安装的 **0.3.0-rc.28** 托管候选。Mineflayer 默认自动协商协议。网页缺少对应版本的预制材质时会显示兼容画面，侧栏保留 DSH 原生推理、工具和回答。[npm 入口](https://www.npmjs.com/package/@jcs130/dsh-minecraft-agent)
+下文的操作按钮以开发分支为准，旧版界面可能不同。Mineflayer 默认自动协商协议。网页缺少对应版本的预制材质时会显示兼容画面，侧栏保留 DSH 原生推理、工具和回答。
 
 DeepSeek Harness 官方 Windows 安装器的当前版本为 **0.2.2-rc.5**，内置 Node.js 24.21.0 和 pnpm 11.28.5。Desktop 通过 Electron 的 `dsh-app://app` 加载共用 Web 客户端，插件沿用 `web` 客户端入口。桌面程序、Web 命令行和插件有各自的版本号，Desktop 的插件依赖和 profile 锁文件由桌面程序管理。[DeepSeek 官方下载](https://www.deepseek.com/harness/) · [Desktop 更新清单](https://download.deepseek.com/dsh-desk/feeds/win-x64/stable.yml)
 
 ## 安装
 
-在 **Desktop 应用内 → 插件 → 添加插件** 输入：
+按[安装说明](../README-INSTALL.md)下载并校验 GitHub 一体包，在 **Desktop → 插件 → 添加插件** 选择本地归档。按「立即启用」，再从侧栏打开 Minecraft。安装本身不会连接游戏或启动模型。
+
+<details>
+<summary>旧版 npm 和本地归档安装示例</summary>
+
+旧版 [npm 包](https://www.npmjs.com/package/@jcs130/dsh-minecraft-agent) **0.3.0-rc.26** 依赖核心 **0.5.7-rc.153**。在「添加插件」输入包名和版本。
 
 ```text
 @jcs130/dsh-minecraft-agent@0.3.0-rc.26
@@ -18,13 +23,30 @@ DeepSeek Harness 官方 Windows 安装器的当前版本为 **0.2.2-rc.5**，内
 file:D:/test/jcs130-dsh-minecraft-agent-0.3.0-rc.28.tgz
 ```
 
-安装完成后按「立即启用」，再从侧栏打开 Minecraft。发行包包含已构建的客户端和宿主适配器，身体与可视化由锁定的 Minecraft 核心提供。
+</details>
 
-需要后台托管任务时，安装含托管核心的插件归档，然后在 Minecraft 的「连接」页勾选「启用托管任务」。同一窗口沿用该角色和 DSH 模型配置。[托管任务接入](managed-minecraft.md)
+## 第一次启动和恢复游戏
 
-安装后，侧栏 Minecraft 提供首次接入表单：复用 DSH 默认模型，填写服务器与账号，再显式保存并连接。普通离线服无需密码；正版走微软授权；仅登录服需要可选 `/login` 密码。端口和数据目录由插件分配，同账号保留原会话。游戏与决策并排，推理和工具使用 DSH 原生组件，可切换只看游戏。详见[快速接入](quick-start.md)。
+1. 在 DSH 选好主模型。打开 **Minecraft → 连接与目标**，填服务器、登录方式和游戏账号。普通离线服无需密码，正版首次连接需微软授权。只有要求 `/login` 的服务器才需填写登录密码。
+2. 点 **保存并开始游戏**，等顶栏显示 **游戏已连接**。首次目标可留空，进服后再在右侧会话下达任务。端口和数据目录由插件分配。
+3. 暂离时，在游戏面板断开连接。看到 **已暂停** 后，回来在原面板重新连接即可。只关闭页面，角色仍可能在线。
+4. 要退出或改配置，点 **结束游戏 → 确认结束**，自主行动随之停止。选「继续游玩」会取消这次退出。下次用原账号点 **开始游戏**，会接着上次的会话。启动失败时，核对提示后点 **重新连接**。
 
-高级部署仍可设置 mc-harness 的 `configFile` 为私有 Agent JSON 的绝对路径；参考 examples/harness/agent.json。新邀请接入见[千灯纪邀请接入](qiandengji-invitation.md)。安装本身不连接游戏，也不启动模型。密钥使用 DSH 已配置的 provider，不在插件内复制。普通服务器选 serverPack: none，千灯纪支持必须显式启用。
+需要换服、换角色或重新开始一段对话，请看[角色卡与记忆](character-cards.md)。游戏与决策可以并排显示，也可切换为「只看游戏」。右侧推理和工具记录使用 DSH 原生组件。
+
+## 更新插件
+
+在 **版本更新** 选择通道，点 **检查更新**。检查不会打断游戏。要看 rc 版本，选「包含预览版」。切换通道后重新检查。
+
+安装前先结束游戏，保存或撤销表单改动。点 **安装更新**，核对版本后确认。若只看到 **下载已校验安装包**，确认下载后复制安装包路径，到当前 DSH 的「插件 → 添加插件」选择该文件。
+
+提示 **等待重启 DSH** 时，可以保存配置。完全退出并重新打开 DSH，核对插件版本后再开始游戏。升级会保留角色卡、长期记忆、原会话和笔记。
+
+## 托管任务与高级设置
+
+一体包包含已构建的客户端和宿主适配器，身体与可视化由锁定的 Minecraft 核心提供。需要后台托管任务时，在「连接与目标」勾选「启用托管任务」。同一窗口沿用该角色和 DSH 模型配置。[托管任务接入](managed-minecraft.md)
+
+高级部署可将 mc-harness 的 `configFile` 设为私有 Agent JSON 的绝对路径，参考 `examples/harness/agent.json` 和[快速接入](quick-start.md)。密钥沿用 DSH 已配置的 provider，不在插件内复制。普通服务器将 `serverPack` 设为 `none`，千灯纪支持必须显式启用，见[千灯纪邀请接入](qiandengji-invitation.md)。
 
 发行包包含画面、纹理、字体、原版声音目录和原创 BGM；体积较大的原版音频按需单独从 Mojang 下载。需要完整原版游戏音效时，显式执行安装包提供的 `dsh-minecraft-assets <私有缓存目录>`，将输出的目录写入 `minecraft.viewerAssetsDir`。也可用 Node 执行安装目录的 bin/prepare-assets.mjs。准备过程验证大小与哈希，可续用已验证缓存，不启动游戏或模型，不改写 node_modules。首次音频准备需要网络；未准备不能称为离线音频完整。
 

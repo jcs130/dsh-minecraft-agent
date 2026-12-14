@@ -83,15 +83,20 @@ test('packaged native DSH browser half keeps a global page, sidebar entry and se
 });
 
 test('global discovery returns only the owned panel metadata and rejects malformed envelopes',async()=>{
-  let ready;const routes=[];
-  const panel=await openHostConsole({inject(_deps,fn){ready=fn;}},async()=>({url:'http://127.0.0.1:17851/',async close(){}}),'owned');
+  let ready,status;const routes=[];
+  const panel=await openHostConsole({inject(_deps,fn){ready=fn;}},async()=>({url:'http://127.0.0.1:17851/',async close(){}}),'owned',undefined,()=>status);
   await ready({webServer:{port:17850},connection:{fetch:{register(route){routes.push(route);}}}});
   const discovery=routes.find(route=>route.path==='/api/mc-harness/panel-info');assert.ok(discovery);
   assert.deepEqual(discovery.methods,['POST']);
-  const request=(method='mc-harness/panel-info')=>new Request('http://localhost/api/mc-harness/panel-info',{
-    method:'POST',body:JSON.stringify({type:'client-request',rpcId:'discovery-fixture',method,payload:{}})});
+  const request=(method='mc-harness/panel-info',payload={})=>new Request('http://localhost/api/mc-harness/panel-info',{
+    method:'POST',body:JSON.stringify({type:'client-request',rpcId:'discovery-fixture',method,payload})});
   const response=await discovery.fetch(request());assert.equal(response.headers.get('cache-control'),'no-store');
   assert.deepEqual((await response.json()).result,{ok:true,value:{sessionId:'owned',url:'http://127.0.0.1:17851/'}});
+  for(const [snapshot,connection] of [[{ready:false},'waiting'],[{ready:true},'ready'],[{ready:true,paused:true},'paused'],[{},'unknown']]){
+    status={...snapshot,username:'not public',location:'not public'};
+    const {result}=await (await discovery.fetch(request(undefined,{includeConnection:true}))).json();
+    assert.deepEqual(result,{ok:true,value:{sessionId:'owned',url:'http://127.0.0.1:17851/',connection}});
+  }
   assert.equal((await discovery.fetch(request('connect'))).status,400);
   assert.equal((await discovery.fetch(new Request('http://localhost/api/mc-harness/panel-info',{method:'POST',body:'invalid'}))).status,400);
   await panel.close();assert.equal((await discovery.fetch(request())).status,410);

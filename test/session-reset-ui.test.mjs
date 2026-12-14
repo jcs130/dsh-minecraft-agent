@@ -32,6 +32,8 @@ test('shipped configuration offers session reset without changing a preset and s
   const reset = flatten(ui.render()).find(node => node.type === 'button' && text(node) === '重置会话并保存配置');
   assert.ok(reset); assert.equal(reset.props.type, 'button'); assert.equal(reset.props.disabled, false);
   await reset.props.onClick();
+  assert.equal(calls.length, 0, 'reset must be confirmed before saving');
+  await flatten(ui.render()).find(node => node.type === 'button' && text(node) === '确认新建并保存').props.onClick();
   assert.equal(calls.length, 1); assert.equal(calls[0].kind, 'save'); assert.equal(calls[0].config.newSession, true);
   assert.equal(calls[0].config.goal, '自主生存'); assert.equal(calls[0].config.dshPreset, '');
   assert.match(text(ui.render()), /新会话已准备/);
@@ -123,4 +125,102 @@ test('shipped plugin settings check the saved external index without a model or 
   const check=flatten(tree).find(node=>node.type==='button'&&text(node)==='检查已保存的索引');assert.equal(check.props.disabled,false);
   await check.props.onClick();assert.equal(calls.length,1);assert.equal(calls[0].kind,'knowledge');assert.equal(calls[0].args.action,'help');
   assert.match(text(ui.render()),/22 页，570 个片段/);
+});
+
+const element = (ui,tag,title) => {
+  const result=flatten(ui.render()).find(node=>node.type===tag&&text(node)===title);
+  assert.ok(result,title);
+  return result.props;
+};
+const click=(ui,title)=>element(ui,'button',title).onClick();
+const byPlaceholder=(ui,value)=>flatten(ui.render()).find(node=>node.props?.placeholder===value).props;
+const input=value=>({target:{value}});
+
+test('a saved profile connects as-is once, but changing the form starts exactly the edited configuration', async()=>{
+  const calls=[];
+  const ui=renderSetup(state,async(kind,config)=>{calls.push({kind,config});});
+  const start=element(ui,'button','开始游戏');
+  await Promise.all([start.onClick(),start.onClick()]);
+  assert.deepEqual(calls,[{kind:'connect',config:undefined}]);
+  flatten(ui.render()).find(node=>node.type==='textarea').props.onChange(input('探索海边'));
+  await click(ui,'保存并开始游戏');
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].kind,'configure');
+  assert.equal(calls[1].config.goal,'探索海边');
+});
+
+test('changing account discards the outgoing password and goal, and offers explicit portable card reuse',async()=>{
+  const calls=[];
+  const card={id:'shared',name:'Willow',hasSkin:true};
+  const ui=renderSetup({...state,fields:{...state.fields,name:card.name,characterId:card.id},characters:[card]},
+    async(kind,config)=>{calls.push({kind,config});});
+  flatten(ui.render()).find(n=>n.props?.type==='password').props.onChange(input('test-only'));
+  byPlaceholder(ui,'mc.example.com:25565').onChange(input('elsewhere.example.test'));
+  assert.equal(flatten(ui.render()).find(n=>n.type==='textarea').props.value,'');
+  await click(ui,'沿用「Willow」的卡和记忆');
+  await click(ui,'仅保存配置');
+  assert.equal(calls.length,1);
+  assert.deepEqual({...calls[0].config},{address:'elsewhere.example.test',auth:'offline',username:'DemoAgent',characterId:'shared',useLocalSkin:true});
+});
+
+test('changing the card of a legacy session clears its goal and opens a new session without copying its persona',async()=>{
+  const calls=[];
+  const card={id:'second',name:'Willow',hasSkin:false};
+  const ui=renderSetup({...state,characters:[card],fields:{...state.fields,personality:'wrong persona',useLocalSkin:true}},
+    async(kind,config)=>{calls.push({kind,config});});
+  await click(ui,'角色卡与记忆');
+  flatten(ui.render()).find(node=>node.props?.onSelect).props.onSelect(card);
+  assert.match(text(ui.render()),/自动新建会话/);
+  await click(ui,'仅保存配置');
+  const {kind,config}=calls[0];
+  assert.equal(kind,'save');
+  assert.equal(config.characterId,card.id);
+  assert.equal(config.newSession,true);
+  assert.equal(config.goal,'');
+  assert.equal(config.useLocalSkin,false);
+  assert.equal('personality' in config,false);
+});
+
+test('ending from settings is explicit and can be cancelled without making a request',async()=>{
+  const calls=[];
+  const ui=renderSetup({...state,phase:'enabled'},async kind=>calls.push(kind));
+  await click(ui,'停止并修改配置');
+  await click(ui,'继续游玩');
+  assert.deepEqual(calls,[]);
+  await click(ui,'停止并修改配置');
+  await click(ui,'确认结束');
+  assert.deepEqual(calls,['stop']);
+});
+
+test('update check uses the selected channel, discards the previous offer, and installs the confirmed version only',async()=>{
+  const calls=[];
+  const update={channel:'prerelease',currentVersion:'1.0.0',updateAvailable:true,canAutoInstall:true,latest:{version:'2.0.0-rc.1'}};
+  const ui=renderSetup({...state,update},async(kind,config)=>{
+    calls.push({kind,...config});
+    return {update:{...update,channel:'stable',latest:{version:'1.1.0'}}};
+  });
+  await click(ui,'版本更新 •');
+  const select=flatten(ui.render()).find(n=>n.type==='select'&&n.props.value==='prerelease');
+  select.props.onChange(input('stable'));
+  assert.doesNotMatch(text(ui.render()),/2\.0\.0-rc/);
+  assert.equal(flatten(ui.render()).some(n=>n.type==='button'&&text(n)==='安装更新'),false);
+  await click(ui,'检查更新');
+  await click(ui,'安装更新');
+  assert.equal(calls.length,1);
+  await click(ui,'确认安装 v1.1.0');
+  assert.deepEqual(calls,[{kind:'update',op:'check',channel:'stable'},{kind:'update',op:'install',channel:'stable',version:'1.1.0'}]);
+});
+
+test('update installation is gated by active play, unsaved work and pending restart',async()=>{
+  const update={channel:'prerelease',updateAvailable:true,canAutoInstall:true,latest:{version:'1.2.3'}};
+  for(const active of [true,false]){
+    const ui=renderSetup({...state,phase:active?'enabled':'configured',update},()=>assert.fail());
+    if(!active)flatten(ui.render()).find(n=>n.type==='textarea').props.onChange(input('an edit'));
+    await click(ui,'版本更新 •');
+    assert.equal(element(ui,'button','安装更新').disabled,true);
+    assert.equal(element(ui,'button','检查更新').disabled,false);
+  }
+  const pending=renderSetup({...state,update:{...update,restartRequired:true,installedVersion:'1.2.3',updateAvailable:false}},()=>assert.fail());
+  assert.match(text(pending.render()),/完全退出并重启 DSH/);
+  assert.equal(flatten(pending.render()).some(n=>n.type==='button'&&text(n)==='开始游戏'),false);
 });

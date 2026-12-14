@@ -25,7 +25,7 @@ export function panelDescriptor(ownedSession, requestedSession, url) {
 }
 
 /** A standalone console also works headless; DSH embedding binds only after its Web carrier is ready. */
-export async function openHostConsole(ctx, createConsole, sessionId, access) {
+export async function openHostConsole(ctx, createConsole, sessionId, access, connectionState) {
   let server = createConsole && await createConsole([]), binding = Promise.resolve(), closed = false;
   const routeDisposers = [];
   const registerRoute = (scoped, route) => {
@@ -57,8 +57,16 @@ export async function openHostConsole(ctx, createConsole, sessionId, access) {
       if(!parsed.success||parsed.data.method!=='mc-harness/panel-info')return new Response('Invalid panel envelope',{status:400});
       // Connection authenticates the owner before this exact read-only route.
       // Discovery enables the global page without changing the selected chat.
-      return Response.json({type:'server-response',rpcId:parsed.data.rpcId,
-        result:panelDescriptor(sessionId,sessionId,server?.url)},{headers:{'cache-control':'no-store'}});
+      const result=panelDescriptor(sessionId,sessionId,server?.url);
+      if(result.ok && parsed.data.payload?.includeConnection===true && connectionState){
+        // Expose a small local indicator only. Never poll the server or publish a raw status.
+        try {
+          const s=connectionState();
+          result.value.connection=s?.paused===true?'paused':s?.ready===true?'ready':
+            s?.ready===false?'waiting':'unknown';
+        } catch { result.value.connection='unknown'; }
+      }
+      return Response.json({type:'server-response',rpcId:parsed.data.rpcId,result},{headers:{'cache-control':'no-store'}});
     }});
     registerRoute(scoped, {path:'/api/mc-harness/panel',methods:['POST'],requestBody:'buffered',fetch:async request=>{
       if (closed) return new Response('Disposed',{status:410});
