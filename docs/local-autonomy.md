@@ -43,9 +43,12 @@ import * as qwen from '@jcs130/dsh-minecraft-agent/qwen-local'
 await ctx.plugin(qwen, {
   baseURL: 'http://127.0.0.1:8080/v1',
   apiKey: '',
+  reuseMinecraftGuidance: true,
   models: [{ id: 'qwen4-35b-a3b-balanced' }]
 }).await()
 ```
+
+`reuseMinecraftGuidance` 默认为关闭。开启后，本机 Qwen 适配器在每次请求的可见历史内比对自主目标、重试证据和计划复查的固定说明。只有同一运行和目标下连续相同的长说明可引用前文，最多连续引用三次。新快照、目标变化、历史压缩或无法辨认的消息都会恢复全文。事实更新、事件、权限、回执、动作编号和原始会话记录保持完整。此设置只减少重复输入，实际 KV 命中量由推理服务报告。
 
 主模型、系统一和 Harness² 分别设置。需要系统一时请在专用快速模型端点上通过 createDecisionPort 接入。没有专用端点时保持关闭。不得把主模型设为系统一或自动回退到主模型训练。
 

@@ -7,6 +7,7 @@
  * @module llm-qwen-local
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { reuseMinecraftGuidance } from './qwen-guidance.mjs'
 import type {
   ImageAttachmentRef,
   StoredImageAttachment,
@@ -69,6 +70,7 @@ export interface QwenLocalModel {
 }
 
 export interface QwenLocalAdapterOptions {
+  reuseMinecraftGuidance?: boolean
   baseURL: string
   apiKey: string
   models: QwenLocalModel[]
@@ -83,6 +85,7 @@ export interface QwenLocalAdapterOptions {
 }
 
 export interface QwenLocalPluginConfig {
+  reuseMinecraftGuidance?: boolean
   baseURL?: string
   apiKey?: string
   models?: QwenLocalModel[]
@@ -294,7 +297,10 @@ async function serializeRequest(
   if (options.system !== undefined) {
     messages.push({ role: 'system', content: options.system })
   }
-  messages.push(...(await serializeMessages(options.messages, adapter.readImage, signal)))
+  const history = adapter.reuseMinecraftGuidance
+    ? reuseMinecraftGuidance(options.messages)
+    : options.messages
+  messages.push(...(await serializeMessages(history, adapter.readImage, signal)))
 
   const tools = options.tools?.map((tool) => ({
     type: 'function',
@@ -711,6 +717,7 @@ export function apply(ctx: Context, config: QwenLocalPluginConfig = {}): void {
   }
 
   const adapter = new QwenLocalAdapter({
+    reuseMinecraftGuidance: config.reuseMinecraftGuidance === true,
     baseURL,
     apiKey,
     models,
