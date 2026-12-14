@@ -191,7 +191,7 @@ export async function createQuickSetup({directory,parseAddress,selection,modelIn
     try{const s=selection();if(s?.provider&&s?.model)return s;}catch{}
     return null;
   };
-  const start=()=>{
+  const start=({automatic=false}={})=>{
     const current=++epoch;cancel=new AbortController();const signal=AbortSignal.any([cancel.signal,AbortSignal.timeout(30000)]);
     const active=()=>!closed&&epoch===current;
     const prevPending=pending;
@@ -201,14 +201,18 @@ export async function createQuickSetup({directory,parseAddress,selection,modelIn
       await prevPending.catch(()=>{});
       const stale=instance;instance=undefined;await stale?.dispose().catch(()=>{});
       if(!active())return;
+      // A console disconnect persists across a DSH restart, even with auto-connect enabled.
+      const intent=connectionPreference(join(saved.config.dataDir,'connection-state.json'),saved.config.startPaused);
+      if(automatic&&intent.paused){phase='configured';return;}
+      if(!automatic)intent.set(false);
       if(saved.config.enabled!==true){saved.config.enabled=true;await atomicJson(file,saved);}
-      connectionPreference(join(saved.config.dataDir,'connection-state.json')).set(false);
       // Fresh cross-session memory is rendered at each start; the prompt stays static within a session.
       const card=await ensureBoundCard();
       await writePersona(saved.config.personaFile,renderPersona(saved.config.name??saved.fields.name,profile,cards.renderMemory(card.id)));
       const config=structuredClone(saved.config),route=resolveSystem2Route(profile);
       if(config.managedGoals&&!managedGoalsAvailable())throw Error('MANAGED_GOALS_UNAVAILABLE');
       config.autonomy={...config.autonomy,mode:profile.continuousAutonomy?'continuous':'bounded'};
+      config.autonomousWake=profile.autonomousWake===true;
       if(!route?.provider||!route?.model)throw Error('MODEL_NOT_CONFIGURED');
       const info=await cancellable(modelInfo(route.provider,route.model,signal),signal);
       if(!active())return;
@@ -316,7 +320,7 @@ export async function createQuickSetup({directory,parseAddress,selection,modelIn
           combatMode:nextProfile.system1CombatMode,
         }:{mode:'off'};
         const config={enabled:connect,managedGoals,handleSignals:false,name:fields.name,dataDir,personaFile,serverPack:'none',maxTokens:6000,minStepIntervalMs:250,
-          minecraft,system1,autonomy:{mode:nextProfile.continuousAutonomy?'continuous':'bounded'},wake:{publicChat:nextProfile.listenPublicChat},tools:{profile:nextProfile.toolProfile},...(sessionKey?{sessionKey}:{}),...(nextProfile.dshPreset?{dshPreset:nextProfile.dshPreset}:{}),...(fields.goal?{goal:fields.goal}:{}),
+          minecraft,system1,autonomousWake:nextProfile.autonomousWake,autonomy:{mode:nextProfile.continuousAutonomy?'continuous':'bounded'},wake:{publicChat:nextProfile.listenPublicChat},tools:{profile:nextProfile.toolProfile},...(sessionKey?{sessionKey}:{}),...(nextProfile.dshPreset?{dshPreset:nextProfile.dshPreset}:{}),...(fields.goal?{goal:fields.goal}:{}),
           characterId:card.id,characterCardDir:cards.dir(card.id)};
         const next={schema:'dsh-mc-quick-setup/v2',fields:{address:`${fields.host.includes(':')?'['+fields.host+']':fields.host}:${fields.port}`,
           username:fields.username,auth:fields.auth,version:fields.version,name:fields.name,goal:fields.goal},config};
@@ -382,7 +386,7 @@ export async function createQuickSetup({directory,parseAddress,selection,modelIn
       try{if(saved){saved.config.enabled=false;await atomicJson(file,saved);}epoch++;cancel?.abort();const old=instance;instance=undefined;await old?.dispose();await pending;
         phase=saved?'configured':'unconfigured';error=null;return snapshot();}finally{changing=false;}
     },
-    resume(){if(saved?.config.enabled===true&&profile.autoConnectOnStartup===true&&phase==='configured')start();},
+    resume(){if(saved?.config.enabled===true&&profile.autoConnectOnStartup===true&&phase==='configured')start({automatic:true});},
     async close(){closed=true;epoch++;cancel?.abort();const old=instance;instance=undefined;await old?.dispose();await pending;},
   };
 }

@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 function fixture(config = {}, saved = null) {
+  config = { ...config, autonomy: { mode: 'continuous', ...config.autonomy } };
   let time=0,record=saved,goal={id:'same-goal',revision:0,phase:'active',activation:'armed',roundsStarted:0,maxGoalRounds:4,objective:'Survive autonomously'};
   const agent={status:'idle'},calls=[];
   const ref=expected=>{assert.equal(expected.id,goal.id);assert.equal(expected.revision,goal.revision);};
@@ -18,8 +19,13 @@ function fixture(config = {}, saved = null) {
   const ports={goals,agent,flush:async()=>calls.push('flush')};
   return {controller,ports,calls,get goal(){return goal;},set goal(v){goal=v;},advance(ms){time+=ms;},saved:()=>record};
 }
-test('default continuous mode has finite checkpoints but no cumulative cap; explicit bounded budgets remain supported',()=>{
-  assert.equal(autonomyPolicy().mode,'continuous');assert.equal(autonomyPolicy({maxGoalCalls:30}).mode,'bounded');
+test('a one-off task stays bounded unless the owner explicitly authorizes continuous play',()=>{
+  for (const config of [{}, {goal:'Find wood'}, {autonomy:{roundWindow:20}}, {autonomousWake:true}, {maxGoalCalls:30}]) {
+    assert.equal(autonomyPolicy(config).mode,'bounded');
+    const controller=new AutonomousContinuation({config});
+    controller.bindArmed({id:'one-task',phase:'active',activation:'armed'});
+    assert.equal(controller.managedId,null);
+  }
   assert.equal(autonomyPolicy({maxGoalRounds:40,autonomy:{mode:'continuous'}}).mode,'continuous');
   for(const config of [{autonomy:{mode:'forever!'}},{autonomy:{roundWindow:Infinity}},{autonomy:{stepWindow:0}}])assert.throws(()=>autonomyPolicy(config));
 });
@@ -66,7 +72,7 @@ test('only an owned round-limit may resume automatically; owner pause, completio
 });
 test('no-progress rests survive restart, do not run while disconnected or before a settled boundary, and retain the original goal',async()=>{
   const f=fixture();f.controller.rest('no-progress',f.ports);
-  const restored=new AutonomousContinuation({config:{},now:()=>20000,read:f.saved,write:()=>{}});
+  const restored=new AutonomousContinuation({config:{autonomy:{mode:'continuous'}},now:()=>20000,read:f.saved,write:()=>{}});
   assert.equal(await restored.tick({...f.ports,ready:()=>false}),false);assert.equal(f.calls.includes('resume'),false);
   assert.equal(await restored.tick(f.ports),true);assert.equal(f.goal.id,'same-goal');assert.equal(f.goal.phase,'active');
   const cancelled=fixture();cancelled.controller.rest('noop',cancelled.ports);cancelled.goal={...cancelled.goal,revision:1,phase:'paused'};
@@ -112,7 +118,7 @@ test('a crash between native window extension and owned hold resumption is recov
   const f=fixture();f.goal={...f.goal,roundsStarted:4};f.controller.rest('no-progress',f.ports);f.advance(20000);
   await assert.rejects(f.controller.tick({...f.ports,flush:async()=>{throw Error('Fixture crash after native edit');}}),/crash/);
   assert.equal(f.goal.revision,1);assert.equal(f.goal.activation,'disarmed');assert.equal(f.saved().hold.extension.limit,44);
-  const restored=new AutonomousContinuation({config:{},read:f.saved,now:()=>20000});
+  const restored=new AutonomousContinuation({config:{autonomy:{mode:'continuous'}},read:f.saved,now:()=>20000});
   assert.equal(await restored.tick(f.ports),true);assert.equal(f.goal.id,'same-goal');assert.equal(f.goal.roundsStarted,4);assert.equal(f.goal.activation,'armed');
 });
 test('official DSH replays rolling same-goal rounds and restores the original cumulative history',async()=>{
@@ -127,7 +133,7 @@ test('official DSH replays rolling same-goal rounds and restores the original cu
     const session=ctx.sessions.create('continuous-native'),agent={id:'continuous-agent',session,status:'idle'};agents.set(agent.id,agent);
     const initial=ctx.goals.create(agent,{objective:'Autonomous fixture',maxGoalRounds:4});
     let time=0;
-    const controller=new AutonomousContinuation({config:{autonomy:{roundWindow:4}},now:()=>time});controller.bind(initial);
+    const controller=new AutonomousContinuation({config:{autonomy:{mode:'continuous',roundWindow:4}},now:()=>time});controller.bind(initial);
     for(let round=1;round<=100;round++){
       const current=ctx.goals.get(agent);
       session.append('user/message',createUserMessage({content:[{type:'text',text:'Offline goal-round fixture'}],source:{kind:'goal',goalId:current.id,revision:current.revision,round}}),{surfaceOp:'append'});

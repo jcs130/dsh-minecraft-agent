@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { channel } from 'node:diagnostics_channel'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { apply, PROVIDER } from '@jcs130/dsh-minecraft-agent/qwen-local'
+import { reuseMinecraftGuidance as project } from '../src/qwen-guidance.mjs'
+
+const text = text => [{type:'text',text}]
+const rule = 'Keep the continuous goal, reconcile any original pending action first. '.repeat(3)
+const head = 'Current runtime context. This snapshot supersedes earlier runtime-context snapshots.\n\n'
+function snapshot(n, {goalId='g',run='r',stepRule=rule,extra={},policy='cold',factKind='patch',receipt='pending'}={}) {
+  const sections = Object.entries({
+    autonomy: {mode:'continuous',goalId,waiting:n===2,guidance:stepRule},
+    'fact-updates': {schema:'agent-mc/fact-update/v1',kind:factKind,revision:n,position:[n,67,-434]},
+    events: {run,nextCursor:n,events:[{id:n,at:7000+n,text:'follow?'}]},
+    'retry-evidence': {evidence:[{id:'req-'+n,receipt,guidance:rule}],guidance:rule,...extra},
+    'host-policy': {policy,guidance:rule},
+    'plan-review': {protocol:'agent-mc-plan-review/v1',motionReview:{guidance:rule,loopObserved:n>2},guidance:rule},
+  }).map(([name,x])=>({name:'minecraft:'+name,text:JSON.stringify(x)}))
+  return createUserMessage({content:text(head+sections.map(x=>x.text).join('\n\n')),source:{kind:'runtime-context',form:'snapshot',sections}})
+}
+const render = m=>m.content[0].text
+const fields = m=>render(m).slice(head.length).split('\n\n').map(s=>JSON.parse(s))
+
+test('wire savings preserve every dynamic field, tool result, safety policy and exact prefix',()=>{
+  const first=snapshot(1), current=snapshot(2,{policy:'denied',receipt:'unknown'})
+  const op={role:'tool',content:text(rule)},messages=[first,op,current]
+  const orig=JSON.stringify(messages)
+  const out=project(messages)
+  assert.equal(out[0],first)
+  assert.equal(out[1],op)
+  assert.ok(render(out[2]).length<render(current).length)
+  const compact=fields(out[2]), expected=fields(current)
+  assert.equal(compact[3].evidence[0].guidance,rule)
+  assert.deepEqual(compact[4],expected[4])
+  for(const item of [compact[0],compact[3],compact[5],compact[5].motionReview]){
+    assert.match(item.guidance,/完整规则/)
+    item.guidance=rule
+  }
+  assert.deepEqual(compact,expected)
+  assert.deepEqual(project([...messages,snapshot(3)]).slice(0,3),out)
+  assert.equal(JSON.stringify(messages),orig)
+})
+test('never borrow from a hidden, stale, unadmitted or malformed frame',()=>{
+  const a=snapshot(1),b=snapshot(2)
+  for(const barrier of [
+    createUserMessage({content:text(render(a))}),
+    {role:'user',source:{kind:'compact-checkpoint'}},
+    {...a,content:text('modified')},
+    {...a,source:{...a.source,sections:[...a.source.sections,a.source.sections[0]]}},
+    {...a,content:[...a.content,{type:'image'}]},
+    {...a,source:{kind:'runtime-context'}},
+    snapshot(2,{run:'other'}),snapshot(2,{goalId:'other'})
+  ]) assert.equal(project([a,barrier,b])[2],b)
+  const reset=snapshot(3,{factKind:'snapshot'})
+  assert.equal(project([a,reset])[1],reset)
+  assert.equal(project([b])[0],b)
+  assert.equal(project([1,2,3,4,5].map(n=>snapshot(n))).map(render)[4],render(snapshot(5)))
+})
+test('new rules and reintroduced optional fields are always printed in full',()=>{
+  const changed=rule+' pause now'
+  const opts={extra:{eventWaitGuidance:rule}}
+  const projected=project([snapshot(1,opts),snapshot(2,opts),snapshot(3),snapshot(4,{...opts,stepRule:changed})])
+  assert.notEqual(fields(projected[1])[3].eventWaitGuidance,rule)
+  assert.equal(fields(projected[3])[3].eventWaitGuidance,rule)
+  assert.equal(fields(projected[3])[0].guidance,changed)
+})
+test('packaged Qwen only projects opted-in native snapshots, including on retries',async t=>{
+  const counts=[], stats=channel('dsh.minecraft.qwen.guidance'), collect=x=>counts.push(x)
+  stats.subscribe(collect)
+  t.after(()=>stats.unsubscribe(collect))
+  let adapter
+  const bodies=[]
+  t.mock.method(globalThis,'fetch',async (_url,options)=>{
+    bodies.push(JSON.parse(options.body))
+    return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+  })
+  const model='fixture'
+  const messages=[snapshot(1),snapshot(2)]
+  for(const opt of [undefined,true,true,false]){
+    apply({logger:{info(){}},llm:{registerAdapter(_r,a){adapter=a}}},{models:[{id:model}],reuseMinecraftGuidance:opt})
+    await Array.fromAsync(adapter.stream({provider:PROVIDER,model,messages}))
+  }
+  assert.deepEqual(bodies[0],bodies[3])
+  assert.deepEqual(bodies[1],bodies[2])
+  assert.equal(counts.length,2)
+  assert.deepEqual(counts[0],{frames:2,shortened:1,savedChars:bodies[0].messages[1].content.length-bodies[1].messages[1].content.length})
+  assert.deepEqual(bodies[0].messages.map(m=>m.content),messages.map(render))
+  assert.deepEqual(bodies[1].messages.map(m=>m.content),project(messages).map(render))
+  assert.ok(bodies[1].messages[1].content.length<bodies[0].messages[1].content.length)
+})

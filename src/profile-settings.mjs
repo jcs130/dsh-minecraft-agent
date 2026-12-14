@@ -72,8 +72,10 @@ export function profileSettings(input={},previous={}) {
   if(!['lean','full'].includes(toolProfile)||!['classic','slim'].includes(skinModel))throw Error('INVALID_PROFILE');
   const updateChannel=value.updateChannel??'prerelease';
   if(!['prerelease','stable'].includes(updateChannel))throw Error('INVALID_PROFILE');
+  const continuousAutonomy=boolean(value.continuousAutonomy,false);
+  const autonomousWake=boolean(value.autonomousWake,false) && continuousAutonomy;
   return {personaPreset,personality,backstory,initialMemory,dshPreset,notebookMode,minedojoIndexFile,minedojoRetrieval,embeddingEndpoint,embeddingModel,embeddingKeyEnv,
-    toolProfile,skinModel,continuousAutonomy:boolean(value.continuousAutonomy,true),autoConnectOnStartup:boolean(value.autoConnectOnStartup,false),
+    toolProfile,skinModel,continuousAutonomy,autonomousWake,autoConnectOnStartup:boolean(value.autoConnectOnStartup,false),
     mineralVision:boolean(value.mineralVision,false),viewerEnabled:boolean(value.viewerEnabled,true),listenPublicChat:boolean(value.listenPublicChat,true),
     useLocalSkin:boolean(value.useLocalSkin,false),serverSkins:boolean(value.serverSkins,true),
     ...mainModelSettings(value),

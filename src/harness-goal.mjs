@@ -1,4 +1,4 @@
-import { nativeGoalRounds } from './harness-autonomy.mjs';
+import { autonomyPolicy, nativeGoalRounds } from './harness-autonomy.mjs';
 
 /** Keep the official read implementation/authority checks, but don't advertise
  * host mutations to a continuous gameplay model. Native owner UI/API services
@@ -44,6 +44,16 @@ export function gameGoalCompletesSession(value, { continuous = false } = {}) {
     && value?.structuredContent?.meta?.goalClosure?.phase === 'closed';
 }
 
+/** Interpret only a stage receipt for the same live owner. A close may reflect
+ * host judgment and is never itself proof of the owner's objective. */
+export function stageFollowup(value, { before, goal, continuous }) {
+  if (!before?.id || goal?.id !== before.id || goal.revision !== before.revision ||
+      goal.phase !== 'active' || goal.activation !== 'armed' ||
+      !gameGoalCompletesSession(value)) return;
+  if (!continuous) return { complete: true };
+  return { notice: '游戏内阶段已关闭。按现场和原任务回执核验成果，未决动作只查原 ID。在主人授权的持续目标内自主选下一件可验证的事，无需等待新指令。不要重复已做的事或再次邀约。' };
+}
+
 /** Continuous lifetime is owned by the human controller. Game messages and a
  * model's stage completion cannot close it through the model-facing tool.
  * Direct native owner controls remain available outside the model tool path. */
@@ -65,6 +75,10 @@ export function installContinuousGoalAuthority(agentCtx, { sessionId, continuous
 export async function activateConfiguredGoal(config, { goals, agent, flush }) {
   const goal = goals.get(agent);
   const objective = config.goal?.trim();
+  // An opt-in idle wake has no authority to clear a pause, replace a blocker
+  // or arm an unrelated restored objective. Explicit owner controls remain separate.
+  if (config.autonomousWake === true && autonomyPolicy(config).continuous && (!objective ||
+    goal && goal.phase !== 'complete' && goal.objective.trim() !== objective)) return goal;
   const settled = goal && ['complete', 'blocked', 'paused'].includes(goal.phase);
   if (objective && (!goal || settled && goal.objective.trim() !== objective)) {
     const maxGoalRounds = nativeGoalRounds(config);
