@@ -1,6 +1,6 @@
 {
   "name": "@jcs130/dsh-minecraft-agent",
-  "version": "0.3.0-rc.37",
+  "version": "0.3.0-rc.38",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jcs130/dsh-minecraft-agent.git"
@@ -147,6 +147,7 @@
     "lib/plugins/dsh-native-streams.mjs",
     "lib/plugins/qiandengji-access.mjs",
     "lib/plugins/quick-setup.mjs",
+    "lib/plugins/play-defaults.mjs",
     "lib/plugins/profile-settings.mjs",
     "lib/plugins/character-cards.mjs",
     "lib/plugins/harness-composition.mjs",

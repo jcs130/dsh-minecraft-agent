@@ -26,6 +26,22 @@ const flatten = tree => !tree || typeof tree !== 'object' ? [] : Array.isArray(t
   : [tree, ...flatten(tree.props?.children)];
 const text = tree => Array.isArray(tree) ? tree.map(text).join('') : tree && typeof tree === 'object' ? text(tree.props?.children) : String(tree ?? '');
 const state = { phase: 'configured', fields: { address: 'example.test:25565', username: 'DemoAgent', goal: '自主生存', hasSession: true, dshPreset: '' }, model: { provider: 'fixture', model: 'fixture' } };
+test('fresh panel previews both server goals and changes to bounded only for a custom task',async()=>{
+  const calls=[],ui=renderSetup({phase:'unconfigured',model:state.model},async (kind,value)=>calls.push({kind,value}));
+  const enter=(placeholder,value)=>flatten(ui.render()).find(n=>n.props?.placeholder===placeholder).props.onChange({target:{value}});
+  enter('mc.example.com:25565','example.invalid');
+  enter('游戏账号，与角色显示名分开','Demo');
+  assert.match(text(ui.render()),/末影龙/);
+  enter('mc.example.com:25565','micro.kangqiang.site:25702');
+  assert.match(text(ui.render()),/RPG 成长/);assert.doesNotMatch(text(ui.render()),/末影龙/);
+  const toggle=()=>flatten(flatten(ui.render()).find(n=>n.type==='label'&&text(n).startsWith('持续自主运行'))).find(n=>n.type==='input');
+  assert.equal(toggle().props.checked,true);
+  flatten(ui.render()).find(n=>n.type==='textarea').props.onChange({target:{value:'观察出生点'}});
+  assert.equal(toggle().props.checked,false);
+  await flatten(ui.render()).find(n=>n.type==='button'&&text(n)==='仅保存配置').props.onClick();
+  assert.equal(calls[0].value.goal,'观察出生点');assert.equal(calls[0].value.goalMode,'custom');
+  assert.equal(calls[0].value.autonomousWake,false);
+});
 
 test('shipped configuration offers session reset without changing a preset and sends an owner save, never a connect', async () => {
   const calls = [], ui = renderSetup(state, async (kind, config) => { calls.push({ kind, config }); return { fields: { ...state.fields, hasSession: false } }; });

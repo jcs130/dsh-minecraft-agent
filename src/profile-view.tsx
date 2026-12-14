@@ -1,10 +1,16 @@
 import {useState,useEffect} from 'react';
+import {objectives,selectPack} from './play-defaults.mjs';
 import {NotebookView} from './notebook-view';
 import {CharacterCardPanel,CARD_CSS} from './character-card-view';
-const defaults={address:'',username:'',auth:'offline',version:'auto',name:'',goal:'',personaPreset:'custom',personality:'',backstory:'',initialMemory:'',continuousAutonomy:false,autonomousWake:false,autoConnectOnStartup:false,managedGoals:false,mineralVision:false,viewerEnabled:true,listenPublicChat:true,toolProfile:'lean',skinModel:'classic',useLocalSkin:false,notebookMode:'local-vector',minedojoIndexFile:'',minedojoRetrieval:'hybrid',embeddingEndpoint:'',embeddingModel:'',embeddingKeyEnv:'',dshPreset:'',newSession:false,characterId:'',mainModelProvider:'',mainModelId:'',system1Mode:'off',system1Protocol:'native',system1Endpoint:'',system1Model:'',system1ApiKeyEnv:'',system1TimeoutMs:2000,system1CombatMode:'shadow',autoCheckUpdates:true,autoInstallUpdates:false,updateChannel:'prerelease'};
+const defaults={address:'',username:'',auth:'offline',version:'auto',name:'',goal:'',serverMode:'auto',goalMode:'server',personaPreset:'custom',personality:'',backstory:'',initialMemory:'',continuousAutonomy:true,autonomousWake:true,autoConnectOnStartup:false,managedGoals:false,mineralVision:false,viewerEnabled:true,listenPublicChat:true,toolProfile:'full',skinModel:'classic',useLocalSkin:false,notebookMode:'local-vector',minedojoIndexFile:'',minedojoRetrieval:'hybrid',embeddingEndpoint:'',embeddingModel:'',embeddingKeyEnv:'',dshPreset:'',newSession:false,characterId:'',mainModelProvider:'',mainModelId:'',system1Mode:'off',system1Protocol:'native',system1Endpoint:'',system1Model:'',system1ApiKeyEnv:'',system1TimeoutMs:2000,system1CombatMode:'shadow',autoCheckUpdates:true,autoInstallUpdates:false,updateChannel:'prerelease'};
 const tabs=[['connection','连接与目标'],['persona','角色卡与记忆'],['notebook','服务器笔记'],['perception','感知与工具'],['plugins','DSH 插件'],['updates','版本更新']];
 const cardFields=['name','personality','personaPreset','backstory','initialMemory','skinModel'];
 const identityFields = ['address', 'auth', 'username'];
+function formFields(saved:any){
+  if(!saved)return {...defaults};
+  return {...defaults,serverMode:'none',goalMode:saved.goal?'custom':'manual',
+    continuousAutonomy:false,autonomousWake:false,toolProfile:'lean',...saved};
+}
 function identityAddress(address: string) {
   return address.trim().toLowerCase().replace(/:25565$/, '').replace(/^\[(.*)\]$/, '$1');
 }
@@ -13,7 +19,7 @@ export function QuickSetupView({state,onAction,onBack,initialTab='connection',co
   state:any;onAction:(action:string,config?:any)=>Promise<any>;onBack?:()=>void;initialTab?:string;connection?:string;
   loginUrl?:string;sessionError?:string;onRefresh?:()=>void;
 }) {
-  const [fields,setFields]=useState<any>(()=>({...defaults,...state.fields}));
+  const [fields,setFields]=useState<any>(()=>formFields(state.fields));
   const [editedFields, setEditedFields] = useState(() => new Set<string>());
   const [tab,setTab]=useState(initialTab),[password,setPassword]=useState(''),[skin,setSkin]=useState<string>();
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -24,7 +30,10 @@ export function QuickSetupView({state,onAction,onBack,initialTab='connection',co
   const reveal=()=>lock.header?.scrollIntoView({block:'start'});
   const stopFailed=state.phase==='stop-failed';
   const opening=state.phase==='opening'||state.phase==='enabled'||stopFailed,stopping=state.phase==='stopping';
-  const saved=!!state.fields,original={...defaults,...state.fields};
+  const saved=!!state.fields,original=formFields(state.fields);
+  const [serverHost,serverPort]=fields.address.trim().split(':');
+  const pack=selectPack(fields.serverMode,serverHost,Number(serverPort));
+  const automatic=fields.goalMode==='server';
   const changedIdentity=saved&&(identityAddress(fields.address)!==identityAddress(original.address)
     ||fields.auth!==original.auth||fields.username.trim()!==original.username.trim());
   const destination=changedIdentity&&!editedFields.has('characterId');
@@ -43,7 +52,7 @@ export function QuickSetupView({state,onAction,onBack,initialTab='connection',co
   const preview=skin?'data:image/png;base64,'+skin:destination?null:fields.characterId===original.characterId?state.skinPreview:
     cardPreview?.id===fields.characterId?cardPreview.src:null;
   useEffect(()=>{
-    if(!dirty)setFields({...defaults,...state.fields});
+    if(!dirty)setFields(formFields(state.fields));
   },[state.fields]);
   useEffect(()=>{if(state.update)setUpdateInfo(state.update);},[state.update]);
   // The host may check or install an update after the page opens. Read only
@@ -89,6 +98,15 @@ export function QuickSetupView({state,onAction,onBack,initialTab='connection',co
           .filter(k=>!identityFields.includes(k)&&!editedFields.has(k)).map(k=>[k,(away?defaults:original)[k]]))}));
       }
     }
+    if(key==='goalMode'){
+      const auto=value==='server';
+      updateFields({goalMode:value,continuousAutonomy:auto,autonomousWake:auto,
+        ...(auto?{managedGoals:false,toolProfile:'full'}:{})});
+      return;
+    }
+    if(key==='goal'&&value.trim()){
+      setFields((prev:any)=>prev.goalMode==='custom'?prev:{...prev,goalMode:'custom',continuousAutonomy:false,autonomousWake:false});
+    }
     updateFields({[key]:value,...key==='continuousAutonomy'&&!value?{autonomousWake:false}:{}});
   };
   const action=async(kind:string,overrides:any={})=>{
@@ -100,13 +118,14 @@ export function QuickSetupView({state,onAction,onBack,initialTab='connection',co
     const draft=changedIdentity?Object.fromEntries([...new Set([...identityFields,...editedFields])]
       .map(key=>[key,fields[key]])):{...fields};
     if(activeCard)for(const key of cardFields)if(!editedFields.has(key))delete draft[key];
+    if(fields.goalMode!=='custom'&&'goal' in draft)draft.goal='';
     if(newSession)draft.newSession=true;
     try{
       const value=await onAction(kind,kind==='save'||kind==='configure'
         ?{...draft,...password?{loginPassword:password}:{},...skin?{skinPngBase64:skin}:{}}:undefined);
       if(value?.fields){
         setInspectionChannel(undefined);
-        setFields({...defaults,...value.fields});setEditedFields(new Set());setSkin(undefined);setCardPreview(null);
+        setFields(formFields(value.fields));setEditedFields(new Set());setSkin(undefined);setCardPreview(null);
       }
       if(kind==='save')setNotice(newSession?'新会话已准备，旧会话、角色卡和笔记已保留。尚未连接游戏。':'配置已保存。可随时开始游戏。');
       if(kind==='stop'&&value)setNotice('已结束游戏。会话、角色卡和笔记已保留。');
@@ -127,7 +146,8 @@ export function QuickSetupView({state,onAction,onBack,initialTab='connection',co
     const returning=!changedIdentity&&card&&card.id===original.characterId;
     const value=card??{...defaults,characterId:'new'};
     setFields((prev:any)=>({...prev,...Object.fromEntries(cardFields.map(k=>[k,value[k]??defaults[k as keyof typeof defaults]])),
-      characterId:card?.id??'new',goal:returning?original.goal:'',useLocalSkin:returning?original.useLocalSkin:!!card?.hasSkin}));
+      characterId:card?.id??'new',goal:returning?original.goal:'',goalMode:returning?original.goalMode:prev.goalMode==='custom'?'manual':prev.goalMode,
+      useLocalSkin:returning?original.useLocalSkin:!!card?.hasSkin}));
     setEditedFields(keys=>new Set([...Array.from(keys).filter(k=>!cardFields.includes(k)&&k!=='goal'),'characterId','useLocalSkin']));
   };
   const checkReferences=async()=>{if(busy)return;setBusy(true);setError('');setReferenceInfo(undefined);
@@ -268,16 +288,31 @@ export function QuickSetupView({state,onAction,onBack,initialTab='connection',co
         <div className="mc-setup-row"><label>登录方式<select value={fields.auth} onChange={field('auth')}><option value="offline">离线身份</option><option value="microsoft">微软正版</option></select></label><label>{fields.auth==='microsoft'?'正版账号标识':'游戏角色名'}<input required value={fields.username} onChange={field('username')} maxLength={fields.auth==='microsoft'?254:16} autoComplete="off" placeholder="游戏账号，与角色显示名分开"/></label></div>
         <div className="mc-card-shortcut"><span>角色卡 · <strong>{cardName}</strong>{activeCard?'　'+(activeCard.memoryCount??0)+' 条长期记忆':''}</span>
           <button type="button" onClick={()=>changeTab('persona')}>选择或创建角色卡</button></div>
-        <label>配置目标 <small>留空则先进入游戏；连接时，已结束、受阻或暂停的旧目标可由不同的新目标替换，进行中的目标保留。</small><textarea value={fields.goal} onChange={field('goal')} rows={2} maxLength={3000}/></label>
+        <div className="mc-setup-row">
+          <label>服务器资料包<select value={fields.serverMode} onChange={field('serverMode')}>
+            <option value="auto">自动识别 · {pack==='qiandengji'?'千灯纪':'普通生存'}</option>
+            <option value="none">普通生存</option><option value="qiandengji">千灯纪</option>
+          </select></label>
+          <label>游玩方式<select value={fields.goalMode} onChange={field('goalMode')}>
+            <option value="server">自主游玩</option><option value="custom">自定义目标</option><option value="manual">不新建目标</option>
+          </select></label>
+        </div>
+        {automatic?<div className="mc-setup-model"><strong>{pack==='qiandengji'?'千灯纪 · RPG 成长、社交与探索':'生存冒险 · 通关末地'}</strong>
+          <small>{objectives[pack]}</small></div>:fields.goalMode==='manual'?
+          <small>首次连接时等待指令。重连时保留原会话的任务状态。</small>:null}
+        <label>自定义目标<textarea required={fields.goalMode==='custom'} value={fields.goalMode==='custom'?fields.goal:''}
+          placeholder="输入后切换为自定义任务，默认完成后结束" onChange={field('goal')} rows={2} maxLength={3000}/></label>
+        {pack==='qiandengji'&&<small>使用填写的已有游戏账号。千灯纪别名或镜像服请手动选资料包，登录需服务端确认。</small>}
+        {original.hasSession&&!changedIdentity&&!fields.newSession&&<small>原会话的活动目标会保留。要改用新的游玩目标，可勾选「新建会话」并保留笔记。</small>}
         <div className="mc-setup-model"><span>系统 2 主模型</span><strong>{sys2Summary}</strong><small>系统 1 · {sys1Summary}</small></div>
         <details><summary>协议与服务器登录密码</summary><label>Java 协议版本 <small>默认自动识别服务器</small><input value={fields.version} onChange={field('version')} placeholder="auto，例如 1.21.11" maxLength={32}/></label>
           <label>服务器 /login 密码 <small>普通服务器留空</small><input type="password" value={password} onChange={e=>setPassword(e.target.value)} maxLength={128} autoComplete="current-password" placeholder={!changedIdentity&&state.fields?.hasLoginPassword?'已保存，留空沿用':'仅明确要求 /login 时填写'}/></label><small>未配置时不发送登录或注册命令。密码仅保存到当前 profile 的私有文件。</small>
           <p className="mc-setup-footnote"><a href="https://github.com/jcs130/dsh-minecraft-agent/blob/main/docs/qiandengji-invitation.md" target="_blank" rel="noopener noreferrer">可选：千灯纪邀请接入</a></p></details>
         <h2>启动与自主行动</h2>
-        <label className="mc-toggle"><input type="checkbox" checked={fields.continuousAutonomy} onChange={field('continuousAutonomy')}/><span><strong>持续自主运行</strong><small>默认关闭，使用有限预算。开启后围绕已授权目标持续规划与行动，直到你暂停、断开或结束目标。</small></span></label>
+        <label className="mc-toggle"><input type="checkbox" disabled={fields.goalMode==='manual'} checked={fields.continuousAutonomy} onChange={field('continuousAutonomy')}/><span><strong>持续自主运行</strong><small>自主游玩默认开启。完成阶段后继续选择下一步。自定义目标默认按有限任务运行。</small></span></label>
         <label className="mc-toggle"><input type="checkbox" disabled={!fields.continuousAutonomy} checked={fields.continuousAutonomy && fields.autonomousWake} onChange={field('autonomousWake')}/><span><strong>空闲时自主唤醒</strong><small>需先开启持续自主运行并设置目标。空闲时提醒当前会话检查目标，暂停、断开或目标结束后停止。</small></span></label>
         <label className="mc-toggle"><input type="checkbox" checked={fields.autoConnectOnStartup} onChange={field('autoConnectOnStartup')}/><span><strong>启动 DSH 时自动连接游戏</strong><small>默认关闭，打开 DSH 时不会直接进服；开启后才会在启动时自动连接。</small></span></label>
-        <label className="mc-toggle"><input type="checkbox" checked={fields.managedGoals} disabled={!state.managedGoalsAvailable&&!fields.managedGoals} onChange={field('managedGoals')}/><span><strong>启用托管任务</strong><small>{state.managedGoalsAvailable?'沿用当前游戏账号和 DSH 默认模型。连接后，在 Minecraft 会话中说「把走到橡树旁交给托管任务，到了告诉我」。':'开启需安装包含托管核心的插件包。'}</small></span></label>
+        <label className="mc-toggle"><input type="checkbox" checked={fields.managedGoals} disabled={(automatic||pack==='qiandengji'||!state.managedGoalsAvailable)&&!fields.managedGoals} onChange={field('managedGoals')}/><span><strong>启用托管任务</strong><small>{automatic||pack==='qiandengji'?'自主游玩由当前会话驱动。托管派工可在普通服选择自定义目标或不新建目标后开启。':state.managedGoalsAvailable?'沿用当前游戏账号和 DSH 默认模型。连接后，在 Minecraft 会话中说「把走到橡树旁交给托管任务，到了告诉我」。':'开启需安装包含托管核心的插件包。'}</small></span></label>
         <h2>会话</h2>
         <label className="mc-toggle"><input type="checkbox" checked={switchingCard||fields.newSession} disabled={switchingCard} onChange={field('newSession')}/><span><strong>新建会话</strong><small>不继承旧会话目标与对话，保留角色、皮肤、账号和服务器笔记。正常保存与重连沿用会话；要重做已完成的同一目标，可勾选此项。</small></span></label>
         {original.hasSession&&!changedIdentity&&!switchingCard&&<button type="button" disabled={locked} onClick={()=>setConfirm('reset')}>重置会话并保存配置</button>}

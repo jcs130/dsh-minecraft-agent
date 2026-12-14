@@ -13,6 +13,77 @@ const adapterRequire=createRequire(profileRequire.resolve('@jcs130/dsh-minecraft
 const {parseMinecraftServerAddress}=await import(pathToFileURL(adapterRequire.resolve('agent-mc-world/client')));
 
 const input={address:'example.test:25565',username:'DemoAgent',auth:'offline',version:'1.21.1',goal:''};
+test('new survival game starts one continuous End objective and never auto-connects on installation',async t=>{
+  const f=await fixture(t);
+  const saved=await f.setup.save(input);
+  assert.equal(f.launches.length,0);
+  assert.equal(saved.fields.goalMode,'server');
+  assert.equal(saved.fields.serverMode,'auto');
+  assert.equal(saved.fields.autoConnectOnStartup,false);
+  f.setup.connect();await settled(f.setup);
+  const [c]=f.launches;
+  assert.equal(f.launches.length,1);
+  assert.match(c.goal,/通关末地/);assert.match(c.goal,/末影龙/);assert.doesNotMatch(c.goal,/千灯纪|mymc_/);
+  assert.equal(c.serverPack,'none');assert.equal(c.tools.profile,'full');assert.equal(c.managedGoals,false);
+  assert.equal(c.autonomy.mode,'continuous');assert.equal(c.autonomousWake,true);
+  assert.equal(c.minecraft.reconnectMode,'persistent');assert.equal(c.minecraft.loginConfirmation,undefined);
+  await f.setup.stop();const other=await createQuickSetup(f.options);t.after(()=>other.close());
+  other.resume();assert.equal(f.launches.length,1);
+  other.connect();await settled(other);assert.equal(f.launches[1].goal,c.goal);
+  assert.equal(f.launches[1].dataDir,c.dataDir);
+});
+test('Qiandengji is exact-address or explicit only, and returning to the same card restores the correct world',async t=>{
+  const f=await fixture(t);
+  const special={...input,address:'MICRO.kangqiang.site:25702'};
+  const state=await f.setup.save(special);
+  const restart=await createQuickSetup(f.options);t.after(()=>restart.close());
+  restart.connect();await settled(restart);
+  const [c]=f.launches;
+  assert.equal(c.serverPack,'qiandengji');assert.match(c.goal,/RPG/);
+  assert.match(c.goal,/技能/);assert.match(c.goal,/社交/);assert.doesNotMatch(c.goal,/末影龙|鸣人/);
+  assert.equal(c.minecraft.loginConfirmation,'mc-auth-success');assert.equal(c.minecraft.preserveLoginName,true);
+  assert.equal(c.minecraft.username,input.username);assert.equal(c.tools.profile,'full');
+  assert.equal(c.autonomy.mode,'continuous');assert.equal(c.context.receiptChars,6500);
+  await restart.stop();
+  for(const address of ['micro.kangqiang.site:25565','micro.kangqiang.site.invalid:25702','other.test']){
+    await restart.configure({...input,characterId:state.fields.characterId,address});await settled(restart);
+    const plain=f.launches.at(-1);assert.equal(plain.serverPack,'none');assert.match(plain.goal,/末影龙/);
+    assert.notEqual(plain.dataDir,c.dataDir);assert.equal(plain.minecraft.loginConfirmation,undefined);
+    await restart.stop();
+  }
+  await restart.configure(special);await settled(restart);assert.equal(f.launches.at(-1).goal,c.goal);
+  await restart.stop();
+  await restart.configure({...special,serverMode:'none'});await settled(restart);
+  assert.equal(f.launches.at(-1).serverPack,'none');assert.match(f.launches.at(-1).goal,/末影龙/);
+  await restart.stop();
+  await restart.configure({...input,serverMode:'qiandengji'});await settled(restart);
+  assert.equal(f.launches.at(-1).serverPack,'qiandengji');
+});
+test('explicit manual, bounded custom, and single driver policy survive the new defaults',async t=>{
+  const f=await fixture(t,{managedGoalsAvailable:()=>true});
+  await f.setup.configure(input);await settled(f.setup);await f.setup.stop();
+  await f.setup.configure({...input,goal:'inspect the pond'});await settled(f.setup);
+  assert.equal(f.launches.at(-1).autonomy.mode,'bounded');assert.equal(f.launches.at(-1).goal,'inspect the pond');
+  await f.setup.stop();
+  await f.setup.configure({...input,goalMode:'manual'});await settled(f.setup);
+  assert.equal(f.launches.at(-1).goal,undefined);assert.equal(f.launches.at(-1).autonomousWake,false);
+  await f.setup.stop();
+  await assert.rejects(f.setup.save({...input,goalMode:'custom'}),/填写/);
+  await assert.rejects(f.setup.save({...input,serverMode:'bogus'}),/无效/);
+  await assert.rejects(f.setup.save({...input,goalMode:'server',managedGoals:true}),/托管派工/);
+  await assert.rejects(f.setup.save({...input,serverMode:'qiandengji',managedGoals:true}),/托管派工/);
+});
+test('an older account without mode metadata stays idle after upgrade, even on the official address', async t=>{
+  const f=await fixture(t),address='micro.kangqiang.site:25702';
+  await f.setup.save({...input,address,serverMode:'none',goalMode:'manual',toolProfile:'lean'});
+  const path=join(f.directory,'quick-setup.json'),v=JSON.parse(await readFile(path,'utf8'));
+  delete v.config.serverMode;delete v.config.goalMode;await writeFile(path,JSON.stringify(v));
+  const old=await createQuickSetup(f.options);t.after(()=>old.close());
+  assert.equal(old.snapshot().fields.goalMode,'manual');
+  await old.configure({...input,address});await settled(old);
+  assert.equal(f.launches[0].serverPack,'none');assert.equal(f.launches[0].goal,undefined);
+  assert.equal(f.launches[0].autonomy.mode,'bounded');assert.equal(f.launches[0].tools.profile,'lean');
+});
 test('first-run defaults to server negotiation and preserves explicit versions including 1.21.11',()=>{
   assert.equal(setupFields({...input,version:undefined},parseMinecraftServerAddress).version,'auto');
   for(const version of ['1.21.1','1.21.11','26.1','auto'])

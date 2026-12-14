@@ -1,6 +1,7 @@
 {
   "name": "Minecraft Agent",
   "enabled": false,
+  "playStyle": "server",
   "dataDir": "./private/data",
   "personaFile": "./private/persona.md",
   "serverPack": "none",
@@ -36,6 +37,6 @@
     "goodbye": "我先下线啦，大家再见～"
   },
   "tools": {
-    "profile": "lean"
+    "profile": "full"
   }
 }

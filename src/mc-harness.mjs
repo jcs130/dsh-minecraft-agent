@@ -19,6 +19,7 @@ import { installDecisionReview,decisionReviewNotice } from './harness-decision-r
 import { minecraftCompactionBackend } from './harness-compaction.mjs';
 import { AppendOnlyFactsContext,installTextReadRecovery } from './harness-context.mjs';
 import { evidenceCompactionBackend } from './harness-handoff.mjs';
+import { playConfig } from './play-defaults.mjs';
 import { qiandengjiAccess, verifyQiandengjiConnection, publicAccessState } from './qiandengji-access.mjs';
 import { activateConfiguredGoal, applyGoalControl, prepareOperatorGoal, settleHostGoal, GoalWrapUp, stageFollowup, installContinuousGoalAuthority, nativeGoalPluginForMode, canRejectPreStep } from './harness-goal.mjs';
 import {PermissionRecovery,installPermissionRecovery} from './harness-permission-recovery.mjs';
@@ -101,6 +102,7 @@ export async function apply(ctx, options = {}) {
 /** Called only for a previously enabled private config or explicit first-run connection. */
 async function startConfiguredAgent(ctx,config,onRuntime,binding) {
   if (config.enabled !== true) return;
+  if (!binding) config=playConfig(config);
   if (config.managedGoals !== undefined && typeof config.managedGoals !== 'boolean')
     throw Error('managedGoals must be true or false');
   if (config.autonomousWake !== undefined && typeof config.autonomousWake !== 'boolean')
@@ -162,7 +164,8 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
     [level, (...args) => nativeLog[level === 'trace' ? 'debug' : level](...args)])) };
   let cfg, runtime, combatLoop, onboarding = '';
   const lifetime = new AbortController();
-  const lean = config.tools?.profile !== 'full';
+  // Compact descriptions independently of the actual set of allowed tools.
+  const lean = config.tools?.profile !== 'full' || config.playStyle === 'server';
   const conversationDir=conversationDirectory(dataDir,config.sessionKey);mkdirSync(conversationDir,{recursive:true});
   const sessionFile = join(conversationDir, 'session-id.txt');
   const sessionId = existsSync(sessionFile) ? readFileSync(sessionFile, 'utf8').trim() : randomUUID();
