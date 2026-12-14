@@ -18,37 +18,59 @@ export function apply(ctx: any) {
     const [error, setError] = useState('');
     const [attempt, setAttempt] = useState(0);
     const [setup,setSetup]=useState<any>();
-    const [showSettings,setShowSettings]=useState(false);
+    const [showSettings,setShowSettings]=useState<string|false>(false);
     const session=usePanelSession(sessions,binding?.sessionId);
+    const [gate]=useState(()=>({ending:false,revision:0}));
+    const [connection,setConnection]=useState('unknown');
+    const [loginUrl,setLoginUrl]=useState<string>();
+    const [stopError,setStopError]=useState('');
+    useEffect(()=>{
+      if(!binding)return;
+      const controller=new AbortController();
+      let timer:ReturnType<typeof setTimeout>;
+      const poll=async()=>{
+        let status;
+        try{
+          const r=await ctx.connection.rpc.call('/api','mc-harness/panel-info',{includeConnection:true},controller.signal);
+          if(r.ok&&r.value.sessionId===binding.sessionId)status=r.value.connection;
+        }catch{}
+        if(controller.signal.aborted)return;
+        setConnection(status??'unknown');
+        timer=setTimeout(poll,5000);
+      };
+      void poll();
+      return ()=>{controller.abort();clearTimeout(timer);};
+    },[binding]);
     useEffect(() => {
       const controller = new AbortController();
       let timer:ReturnType<typeof setTimeout>|undefined;
-      let revision = 0;
+
       const refresh = async () => {
         clearTimeout(timer);
-        const currentRevision = ++revision;
-        setBinding(undefined);setError('');
+        if(gate.ending)return;
+        const currentRevision = ++gate.revision;
+        setBinding(undefined);setConnection('unknown');setError('');
         try {
           let result;
           try{result=await ctx.connection.rpc.call('/api','mc-harness/panel-info',{},controller.signal);}catch{}
-          if (controller.signal.aborted || currentRevision !== revision) return;
+          if (controller.signal.aborted || currentRevision !== gate.revision) return;
           const value = result?.ok && result.value;
           const url = value && localPanelUrl(value.url);
-          if (url && typeof value.sessionId === 'string' && value.sessionId.length > 0) {
-            setBinding({sessionId:value.sessionId,url});
-            try{const response=await ctx.connection.rpc.call('/api','mc-harness/setup',{action:'state'},controller.signal);
-              if(!controller.signal.aborted&&currentRevision===revision&&response.ok)setSetup(response.value);
-            }catch{} // Advanced configs do not have the optional first-run service.
-          }
-          else {
-            const response=await ctx.connection.rpc.call('/api','mc-harness/setup',{action:'state'},controller.signal);
-            if(controller.signal.aborted||currentRevision!==revision)return;
-            if(response.ok){setSetup(response.value);setError('');
-              if(['opening','enabled'].includes(response.value.phase))timer=setTimeout(refresh,1500);
-            }else setError('Minecraft 面板尚未启用。');
-          }
+          const bound=url&&typeof value.sessionId==='string'&&value.sessionId.length>0;
+          let response;
+          try{response=await ctx.connection.rpc.call('/api','mc-harness/setup',{action:'state'},controller.signal);}
+          catch{if(!bound)throw Error();} // Advanced configurations may not provide quick setup.
+          if(controller.signal.aborted||currentRevision!==gate.revision)return;
+          const profile=response?.ok?response.value:undefined;
+          setSetup(profile);
+          // The local console can exist before the host has acquired the session.
+          // Keep watching launch failures and expose only the optional local login UI.
+          setLoginUrl(bound&&profile?.phase==='opening'&&profile.fields?.auth==='microsoft'?url:undefined);
+          if(bound&&(!profile||profile.phase==='enabled'))setBinding({sessionId:value.sessionId,url});
+          else if(['opening','enabled'].includes(profile?.phase))timer=setTimeout(refresh,1500);
+          else if(!profile)setError('Minecraft 面板尚未启用。');
         } catch {
-          if (!controller.signal.aborted && currentRevision === revision){setSetup(undefined);setError('Minecraft 面板暂未连接。');}
+          if (!controller.signal.aborted && currentRevision === gate.revision){setSetup(undefined);setError('Minecraft 面板暂未连接。');}
         }
       };
       void refresh();
@@ -56,30 +78,47 @@ export function apply(ctx: any) {
       return () => { controller.abort();clearTimeout(timer);stop(); };
     },[attempt]);
     const setupAction=async(action:string,config?:any)=>{
+      if(gate.ending)throw Error('正在结束本次游玩，请稍候。');
       if(action==='stop'){
-        // Release the UI's retained session reference BEFORE asking the host to tear down the agent.
+        gate.ending=true;gate.revision++;setStopError('');
+        // Release the retained DSH session before disposing its owner. Keep errors
+        // here: the workbench that initiated a stop is no longer mounted.
         setBinding(undefined);
-        await new Promise(resolve=>setTimeout(resolve,60));
-      }else if(['configure','retry','connect'].includes(action)){
-        setBinding(undefined);
+        setSetup((old:any)=>({...old,phase:'stopping'}));
+        try{
+          await new Promise(resolve=>setTimeout(resolve,60));
+          const response=await ctx.connection.rpc.call('/api','mc-harness/setup',{action,revision:setup?.revision});
+          if(!response.ok)throw Error();
+          setSetup(response.value);
+          return response.value;
+        }catch{
+          const message='结束结果未确认。请重新检查连接状态，勿重复启动。';
+          setStopError(message);
+          setSetup((old:any)=>({...old,phase:'unconfirmed'}));
+          return;
+        }finally{gate.ending=false;}
       }
-      const result=await ctx.connection.rpc.call('/api','mc-harness/setup',{action,config});
+      const revision=gate.revision;
+      const result=await ctx.connection.rpc.call('/api','mc-harness/setup',{action,config,revision:setup?.revision});
+      if(!result.ok&&result.error?.code==='setup-changed')setStopError(result.error.message);
       if(!result.ok)throw Error(result.error?.message||'配置操作未确认。');
-      if(['notebook','knowledge'].includes(action))return result.value;
+      if(['notebook','knowledge'].includes(action)||(action==='update'&&config?.op==='status'))return result.value;
+      if(gate.ending||revision!==gate.revision)return result.value;
       if(action==='card'){if(result.value?.state)setSetup(result.value.state);return result.value;}
       if(action==='update'){
         if(result.value?.state)setSetup(result.value.state);
-        if(result.value?.update?.installedVersion)setBinding(undefined);
+        if(result.value?.update?.phase==='applied')setAttempt(value=>value+1);
         return result.value;
       }
       setSetup(result.value);
-      if(['configure','retry','connect'].includes(action)){setShowSettings(false);setAttempt(value=>value+1);}
+      if(['configure','retry','connect'].includes(action)){setBinding(undefined);setShowSettings(false);setAttempt(value=>value+1);}
       return result.value;
     };
-    if(setup&&(showSettings||!binding))return <div style={{height:'100%',overflow:'auto',background:'#10151b'}}><QuickSetupView state={setup} onAction={setupAction} onBack={binding?()=>setShowSettings(false):undefined}/></div>;
+    if(stopError)return <div role="alert" style={{background:'#10151b',color:'#eee',padding:28}}>{stopError} <button type="button" onClick={()=>{setSetup(undefined);setShowSettings(false);setStopError('');setAttempt(x=>x+1);}}>重新检查状态</button></div>;
+    if(setup&&(showSettings||!binding||session?.error||setup.phase==='stop-failed'))return <div style={{height:'100%',overflow:'auto',background:'#10151b'}}><QuickSetupView state={setup} loginUrl={loginUrl} sessionError={session?.error} onRefresh={()=>setAttempt(x=>x+1)} initialTab={showSettings||'connection'} connection={connection} onAction={setupAction} onBack={binding&&!session?.error?()=>setShowSettings(false):undefined}/></div>;
     if (binding && session?.reference) return <SessionProvider session={session.reference}>
       {renderSlot('minecraft.panel',{embeddedComposer:true,onConfigure:setup?.fields?()=>setupAction('stop'):undefined,
-        onSettings:setup?.fields?()=>setShowSettings(true):undefined})}
+        connection,onSettings:setup?.fields?(tab:string)=>setShowSettings(tab):undefined})}
     </SessionProvider>;
     return <div style={{height:'100%',boxSizing:'border-box',padding:32,overflow:'auto',background:'#10151b',color:'#dcebe5'}}>
       <h1 style={{fontSize:22,marginTop:0}}>Minecraft 控制台</h1>
@@ -92,7 +131,7 @@ export function apply(ctx: any) {
       </>}
     </div>;
   }
-  function Panel({sessionId,renderFactorySlot,embeddedComposer=false,onConfigure,onSettings}: {sessionId:string;renderFactorySlot:any;embeddedComposer?:boolean;onConfigure?:()=>void|Promise<void>;onSettings?:()=>void}) {
+  function Panel({sessionId,renderFactorySlot,embeddedComposer=false,onConfigure,onSettings,connection}: {sessionId:string;renderFactorySlot:any;embeddedComposer?:boolean;onConfigure?:()=>void|Promise<void>;onSettings?:(tab:string)=>void;connection?:string}) {
     const [state, setState] = useState<{sessionId:string;url?:string;error?:string}>();
     const [access, setAccess] = useState<{sessionId:string;value?:any;error?:string}>();
     const [querying, setQuerying] = useState(false);
@@ -156,7 +195,7 @@ export function apply(ctx: any) {
       </div>}
       {current?.url ? embeddedComposer
         ? <Workbench game={<iframe title="Minecraft · 游戏与运行面板" src={current.url} referrerPolicy="no-referrer" allow="fullscreen" />}
-          decision={renderFactorySlot('minecraft.decision',{})} onConfigure={onConfigure} onSettings={onSettings} />
+          decision={renderFactorySlot('minecraft.decision',{})} onConfigure={onConfigure} onSettings={onSettings} connection={connection} />
         : <><p style={{fontSize:11,margin:'6px 12px',color:'#a4b3ab'}}>使用下方会话输入框；侧栏 Minecraft 可并排查看推理与行动。</p>
           <iframe title="Minecraft · 游戏与运行面板" src={current.url} referrerPolicy="no-referrer" allow="fullscreen" style={{flex:1,minHeight:0,width:'100%',border:0}} /></>
         : <p role="status" style={{padding:24}}>{current?.error ?? '正在读取 Minecraft 面板…'}</p>}

@@ -438,7 +438,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
   }, undefined, undefined, {embedOrigins,nativeClients:false}) : undefined, sessionId, portalAccess ? {
     state: async () => publicAccessState(await portalAccess.state(), (await runtime.operatorState()).connection?.connection?.ready),
     query: async () => publicAccessState(await portalAccess.status(), (await runtime.operatorState()).connection?.connection?.ready),
-  } : undefined);
+  } : undefined, () => ({paused,ready:runtime.status()?.connection?.ready}));
   const setup = async agentCtx => {
     agentCtx.effect(()=>installPermissionRecovery(agentCtx,{book:permissionRecovery,sessionId,goal:currentGoal,run:()=>runtime.journal.run,createMessage:createUserMessage,continuous:()=>continuation.policy.continuous}));
     const supplementalSections=[];

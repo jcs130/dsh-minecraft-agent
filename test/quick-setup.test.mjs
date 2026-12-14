@@ -19,6 +19,51 @@ test('first-run defaults to server negotiation and preserves explicit versions i
     assert.equal(setupFields({...input,version},parseMinecraftServerAddress).version,version);
   assert.throws(()=>setupFields({...input,version:'../1.21.1'},parseMinecraftServerAddress),/INVALID_VERSION/);
 });
+
+test('connect and stop in the same tick cannot re-enable auto-connect on restart',async t=>{
+  const f=await fixture(t);
+  await f.setup.save({...input,autoConnectOnStartup:true});
+  f.setup.connect();
+  assert.equal((await f.setup.stop()).phase,'configured');
+  const recovered=await createQuickSetup(f.options);
+  t.after(()=>recovered.close());
+  recovered.resume();
+  assert.equal(recovered.snapshot().phase,'configured');
+  assert.equal(f.launches.length,0);
+});
+
+test('a rejected teardown retains its only handle and blocks relaunch until an explicit stop succeeds',async t=>{
+  let launches=0,attempts=0;
+  const {setup}=await fixture(t,{launch(){
+    launches++;
+    return {ready:Promise.resolve(),async dispose(){if(++attempts===1)throw Error('fixture failure');}};
+  }});
+  await setup.configure(input);
+  assert.equal((await settled(setup)).phase,'enabled');
+  await assert.rejects(setup.stop(),/STOP_UNCONFIRMED/);
+  assert.equal(setup.snapshot().phase,'stop-failed');
+  assert.throws(()=>setup.connect(),/停止/);
+  await assert.rejects(setup.save(input),/SETUP_BUSY/);
+  assert.equal((await setup.stop()).phase,'configured');
+  assert.equal(attempts,2);
+  assert.equal(launches,1);
+});
+
+test('ending during launch waits for the pending body and disposes it once',async t=>{
+  let enter,release,disposed=0;
+  const entered=new Promise(r=>enter=r);
+  const pending=new Promise(r=>release=r);
+  const {setup}=await fixture(t,{async launch(){
+    enter();await pending;
+    return {ready:Promise.resolve(),async dispose(){disposed++;}};
+  }});
+  await setup.configure(input);await entered;
+  const stopped=setup.stop();
+  assert.throws(()=>setup.connect(),/停止/);
+  release();
+  assert.equal((await stopped).phase,'configured');
+  assert.equal(disposed,1);
+});
 async function fixture(t,overrides={}) {
   const directory=await mkdtemp(join(tmpdir(),'dsh-mc-setup-')),launches=[],models=[];let disposed=0,nextPort=18000;
   const options={directory,parseAddress:parseMinecraftServerAddress,selection:()=>({provider:'existing-dsh',model:'existing-model',reasoningEffort:'high'}),
@@ -446,11 +491,21 @@ test('setup Fetch API inherits native DSH owner authorization and only explicitl
   let fiber;const effects=[];
   attachQuickSetup({inject:(deps,fn)=>(fiber=root.inject(deps,fn)),effect(fn){effects.push(fn());}},f.setup);await fiber.await();
   const handler=root.get('connection').createSharedFetchHandler('/api'),owner={principal:{kind:'owner'}};
-  const request=(action,config)=>new Request('http://localhost/api/mc-harness/setup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({type:'client-request',rpcId:'fixture-setup',method:'mc-harness/setup',payload:{action,config}})});
+  const request=(action,config,revision)=>new Request('http://localhost/api/mc-harness/setup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({type:'client-request',rpcId:'fixture-setup',method:'mc-harness/setup',payload:{action,config,revision}})});
   try{
     assert.equal((await handler.fetch(request('configure',input),{principal:{kind:'delegate'}})).status,403);assert.equal(f.launches.length,0);
     for(let i=0;i<3;i++)assert.equal((await(await handler.fetch(request('state'),owner)).json()).result.value.phase,'unconfigured');assert.equal(f.launches.length,0);
     assert.equal((await handler.fetch(request('execute'),owner)).status,400);
+    const fromA=(await f.setup.save(input)).revision;
+    assert.ok(fromA);
+    const fromB=(await f.setup.save({...input,username:'AnotherAgent'})).revision;
+    assert.notEqual(fromA,fromB);
+    for(const action of ['connect','retry','configure','stop','save','notebook']){
+      const result=(await(await handler.fetch(request(action,input,fromA),owner)).json()).result;
+      assert.equal(result.error?.code,'setup-changed');
+    }
+    assert.equal(f.setup.snapshot().fields.username,'AnotherAgent');
+    assert.equal(f.launches.length,0);
     assert.equal((await(await handler.fetch(request('configure',input),owner)).json()).result.ok,true);await settled(f.setup);assert.equal(f.launches.length,1);
     for(const close of effects)await close();assert.equal((await handler.fetch(request('state'),owner)).status,410);
     await fiber.dispose();assert.equal((await handler.fetch(request('state'),owner)).status,404);

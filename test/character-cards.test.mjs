@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
@@ -81,6 +81,24 @@ test('DSH export round-trips persona, memory and a 64x64 skin into a new indepen
     assert.equal(imported.personality, 'P'); assert.equal(cards.memory(imported.id).entries[0].text, '喜欢蓝色');
     assert.deepEqual(cards.readSkin(imported.id), skin);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('portable copies keep memories without exporting account or session references; mismatched local IDs fail closed', async t => {
+  const dir = await tmp();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cards = new CharacterCards(dir), original = cards.create({ name: '旅人' }, { memoryAgentId: 'account-owner' });
+  cards.remember(original.id, { kind: 'event', text: '看见流星', source: { kind: 'agent', reference: 'session-private' } });
+  const duplicate = cards.duplicate(original.id);
+  const exported = cards.export(duplicate.id);
+  assert.equal(exported.memory[0].text, '看见流星');
+  assert.deepEqual(exported.memory[0].source, { kind: 'agent' });
+  assert.ok(!JSON.stringify(exported).includes(original.id));
+  assert.doesNotMatch(JSON.stringify(exported), /account-owner|session-private/);
+  assert.equal(cards.memory(original.id).entries[0].source.reference, 'session-private');
+  await writeFile(join(cards.dir(duplicate.id), 'card.json'), JSON.stringify(original));
+  assert.equal(cards.read(duplicate.id), null);
+  assert.throws(() => cards.update(duplicate.id, { name: '错误' }), /INVALID_CHARACTER/);
+  assert.equal(cards.read(original.id).name, '旅人');
 });
 
 test('SillyTavern V2 JSON and PNG cards map to persona and lore memory without granting authority', async () => {
