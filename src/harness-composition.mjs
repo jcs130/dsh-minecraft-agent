@@ -26,6 +26,11 @@ export function configuredBody(config, binding) {
     .update(JSON.stringify([binding.adapter.kind, binding.serverId, binding.bodyId])).digest('hex');
   return {
     dataDir: scope ? join(profile, 'adapters', scope) : profile,
+    async ready(runtime) {
+      // Injected worlds publish connectionReadiness through SDK status and may have no operator console.
+      if (binding) return runtime.status().connection?.ready === true;
+      return (await runtime.operatorState()).connection?.connection?.ready === true;
+    },
     reserve() {
       if (mountedProfiles.has(key)) throw Error('This Minecraft profile already has a body');
       mountedProfiles.add(key);

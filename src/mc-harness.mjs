@@ -393,7 +393,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
     }
   };
   const waitReady = async signal => {
-    while (!(await runtime.operatorState()).connection?.connection?.ready) {
+    while (!(await body.ready(runtime))) {
       if (paused || lifetime.signal.aborted) throw Error('Minecraft is paused');
       await abortableDelay(1000, signal);
     }

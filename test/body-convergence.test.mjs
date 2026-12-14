@@ -47,6 +47,23 @@ test('one trusted body per profile, isolated by kind, server and body, without i
   assert.ok(chat.check('mc_body', { op: 'act', verb: 'chat' }));
 });
 
+test('injected bodies wait for SDK readiness without requiring an operator console', async () => {
+  const config = { dataDir: 'profile' };
+  const body = configuredBody(config, { adapter: { kind: 'maid' }, bodyId: 'fixture', serverId: 'test' });
+  let connection;
+  const runtime = { status: () => ({ connection }), operatorState: () => assert.fail('No console on this body') };
+  assert.equal(await body.ready(runtime), false);
+  connection = { ready: false };
+  assert.equal(await body.ready(runtime), false);
+  connection = { ready: true };
+  assert.equal(await body.ready(runtime), true);
+  const standard = configuredBody(config);
+  for (const ready of [false, true]) {
+    assert.equal(await standard.ready({ status: () => ({ connection: { ready: !ready } }),
+      operatorState: async () => ({ connection: { connection: { ready } } }) }), ready);
+  }
+});
+
 test('older SDK never upgrades an unchecked model report to verified completion', () => {
   assert.deepEqual(managedVerification({ createMinecraftTaskVerifier() { assert.fail('unsafe verifier'); } }, {}), {});
 });
@@ -63,11 +80,13 @@ test('trusted plugin entry mounts the injected body in a native DSH session and 
   const configFile = join(dataDir, 'agent.json'), personaFile = join(dataDir, 'persona.txt');
   const config = { enabled: true, dataDir, personaFile, name: 'Companion', provider: 'fixture', model: 'fixture',
     serverPack: 'none', handleSignals: false, minecraft: { host: 'fixture.invalid', username: 'AdapterQA' } };
-  let spawned = 0, destroyed = 0;
+  let spawned = 0, destroyed = 0, hear, detached = 0;
+  const heard = [], phrase = 'Companion greeting from the fixture';
   const bodyId = 'numen-1', serverId = 'fixture';
   const adapter = {
     kind: 'numen', lifecycle: () => 'ready',
-    identity: () => ({ kind: 'numen', bodyId, ownerId: 'owner', generation: 'gen-1', world: { serverId },
+    hearing: { subscribe(fn) { hear = fn; return () => { detached++; }; } },
+    identity: () => ({ kind: 'numen', bodyId, ownerId: 'owner', generation: 'gen-1', world: { serverId, worldKey: 'test:town' },
       scope: { realm: serverId, account: 'owner', agent: bodyId } }),
     capabilities: () => ({ kind: 'numen', protocol: sdk.BODY_PROTOCOL, actions: {}, nativeActions: [] }),
     async spawn() { spawned++; }, async destroy() { destroyed++; }, subscribe: () => () => {},
@@ -83,6 +102,14 @@ test('trusted plugin entry mounts the injected body in a native DSH session and 
     const execution = await mountFixtureToolExecution(ctx, createRequire(import.meta.url).resolve);
     ctx.llm.registerAdapter(['fixture'], new class extends llm.LlmAdapter {
       async resolveModel(provider, id) { return { provider, id, name: id, context: { contextWindow: 131072 } }; }
+      async *stream(options) {
+        heard.push(JSON.stringify(options.messages).includes(phrase));
+        const text = 'Received.';
+        yield { type: 'block-start', index: 0, blockType: 'text' };
+        yield { type: 'text-delta', index: 0, text };
+        yield { type: 'block-end', index: 0, block: { type: 'text', text } };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      }
     }());
     const handle = ctx.plugin({ name: 'minecraft-companion', inject,
       apply: scoped => applyWithBody(scoped, { configFile, bodyId, serverId }, adapter) });
@@ -95,8 +122,19 @@ test('trusted plugin entry mounts the injected body in a native DSH session and 
     assert.equal(catalog.isError, false, JSON.stringify(catalog.content));
     assert.match(catalog.content[0].text, /agent-mc-body/);
     assert.equal(spawned, 1);
+    if (sdk.createBodyHearing) {
+      assert.match(catalog.content[0].text, /nearby-voice/);
+      const row = { source: 'server-transcript', channel: 'nearby-voice', serverId, listenerId: bodyId,
+        worldKey: 'test:town', generation: 'gen-1', speaker: 'Guest', speakerId: 'speaker-1',
+        utteranceId: 'voice-1', observedAt: Date.now(), text: phrase };
+      hear(row);
+      hear(row);
+      for (let n = 0; n < 120 && !heard.length; n++) await delay(50);
+      assert.deepEqual(heard, [true], 'A nearby transcript must reach the model once without an operator console');
+    }
     await handle.dispose();
     assert.equal(destroyed, 1);
+    if (sdk.createBodyHearing) assert.equal(detached, 1);
     configuredBody(config).reserve()();
   } finally {
     await ctx.fiber.dispose();
