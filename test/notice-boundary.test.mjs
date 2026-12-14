@@ -3,7 +3,10 @@ import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { Context } from '@deepseek-ai/cordis';
 import llm, { LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm';
-import { AutonomousContinuation, CoreGoalAdvice } from '../src/harness-autonomy.mjs';
+import { AutonomousContinuation, CoreGoalAdvice, watchGameDispatch } from '../src/harness-autonomy.mjs';
+import { createRequire } from 'node:module';
+import { ToolRuntime } from '@deepseek-ai/dsh-tools';
+import { mountFixtureToolExecution } from './fixtures/dsh-tool-execution.mjs';
 
 const sessionId = 'notice-owner';
 const directed = (id = 'request-a', text = 'Check whether a reply is still timely.') => createUserMessage({
@@ -93,6 +96,64 @@ function fixture() {
   return { agent, goal, continuation, advice, frame, abort, payload, ports,
     gate: () => continuation.noticeBoundary(payload, ports) };
 }
+
+test('native string guards prompt correction and a safe rest without replay or storing the refusal', async () => {
+  const ctx = new Context(), f = fixture();
+  ctx.provide('systemPrompt',{tools(){},section(){},getSectionOrder(){return 1;}});
+  const tools = new ToolRuntime(ctx);
+  const monitor = watchGameDispatch(ctx,{sessionId,tools:new Set(['mc_walk']),scope:()=>f.goal.id});
+  let counter=0, dispatched=0;
+  tools.register({name:'mc_walk',description:'fixture',parameters:{type:'object',properties:{}},
+    output:{schema:{type:'object'},render:()=>[{type:'text',text:'done'}]},
+    execute:async()=>{dispatched++;return {};}});
+  const off = tools.guard(()=>'private outside-area refusal');
+  const execution = await mountFixtureToolExecution(ctx,createRequire(import.meta.url).resolve);
+  const attempt = () => execution.execute({agent:f.agent,callId:'probe-'+(++counter),
+    name:'mc_walk',arguments:{},signal:AbortSignal.timeout(2000)});
+  const rest = () => monitor.restAtBoundary(f.payload,f.ports,f.continuation);
+  try {
+    for(let i=0;i<6;i++) {
+      assert.equal((await attempt()).isError,true);
+      if (i===1) assert.equal(monitor.snapshot(),undefined);
+      if (i===2) assert.equal(monitor.snapshot().consecutivePreflightErrors,3);
+    }
+    assert.equal(dispatched,0);
+    assert.doesNotMatch(JSON.stringify(monitor.snapshot()),/private/);
+    assert.equal(rest(),false,'an operator message takes priority');
+    f.payload.messages=[];
+    f.advice.pendingBody={requestId:'original',unknown:true};
+    assert.equal(rest(),false);
+    f.advice.pendingBody=undefined;
+    f.frame.managedPending=true;
+    assert.equal(rest(),false);
+    f.frame.managedPending=false;
+    f.frame.facts={performanceActivity:{mode:'busy',observedAt:Date.now()}};
+    assert.equal(rest(),false);
+    f.frame.facts=undefined;
+    f.frame.ready=false;
+    assert.equal(rest(),false);
+    f.frame.ready=true;
+    f.goal.activation='disarmed';
+    assert.equal(rest(),false,'never resume a manual pause');
+    assert.equal(f.continuation.hold,null);
+    f.goal.activation='armed';
+    assert.equal(rest(),true);
+    assert.equal(f.continuation.hold.reason,'no-progress');
+    assert.equal(f.goal.activation,'disarmed');
+    assert.equal(monitor.snapshot(),undefined);
+    assert.equal(dispatched,0);
+    f.goal.activation='armed';
+    for(let i=0;i<3;i++) await attempt();
+    f.goal.id='replaced';
+    assert.equal(monitor.snapshot(),undefined);
+    for(let i=0;i<3;i++) await attempt();
+    assert.equal(monitor.snapshot().consecutivePreflightErrors,3);
+    off();
+    assert.equal((await attempt()).isError,false);
+    assert.equal(dispatched,1);
+    assert.equal(monitor.snapshot(),undefined);
+  } finally { await execution.dispose(); await ctx.fiber.dispose(); }
+});
 
 test('chat or event text cannot claim an operator step and the same turn cannot receive two extensions', () => {
   for (const change of [

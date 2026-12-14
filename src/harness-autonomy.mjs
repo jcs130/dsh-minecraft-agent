@@ -381,7 +381,7 @@ class MaxTokenRecovery {
  * The event inbox cannot hand it to DSH until the owned hold has resumed. */
 export function continuationGate(ports) { return executionGate(ports); }
 
-/** Only a claimed in-turn notice may check the running owner instead of an idle one. */
+/** A claimed notice or a safe step boundary checks the running owner. */
 function executionGate({ sessionId, read, advice, eventWake }, runningOwner) {
   let first;
   return () => {
@@ -399,6 +399,51 @@ function executionGate({ sessionId, read, advice, eventWake }, runningOwner) {
     return first.agent === agent && first.session === agent.session && first.goalId === goal.id
       && first.run === execution.run && first.generation === execution.generation
       && first.revision === execution.revision;
+  };
+}
+
+/** Host guards can return a string with no permission code. Correlate the native
+ * pre/execute/result hooks by execution identity, never by error text. A failed
+ * preflight is not a body receipt, an authority grant or proof of a failed write. */
+export function watchGameDispatch(ctx, { sessionId, tools, scope, threshold = 3 }) {
+  const pending = new WeakMap();
+  let owner, count = 0;
+  const current = () => {
+    const key = scope();
+    if (key !== owner) { owner = key; count = 0; }
+    return key;
+  };
+  ctx.on('tools/pre-execute', (exec, next) => {
+    if (exec.agent?.id === sessionId && tools.has(exec.name)) {
+      const key = current();
+      if (key) pending.set(exec, key);
+    }
+    return next();
+  });
+  ctx.on('tools/execute', (exec, next) => {
+    const key = pending.get(exec);
+    if (pending.delete(exec) && key === current()) count = 0;
+    return next();
+  });
+  ctx.on('tools/result', (exec, result) => {
+    const key = pending.get(exec);
+    if (!pending.delete(exec) || key !== current() || exec.signal?.aborted) return;
+    count = result.isError === true ? count + 1 : 0;
+  });
+  return {
+    snapshot() {
+      if (current() && count >= threshold) return { consecutivePreflightErrors: count,
+        guidance: '连续多次游戏工具提议未进入执行。停止重复提交，按最近拒绝和当前权限调整方案。只选可执行且有新依据的步骤，否则有界等待。未知动作只按原 ID 核对。' };
+    },
+    restAtBoundary(payload, ports, continuation) {
+      if (!current() || count < threshold * 2 || payload.messages?.length || payload.signal?.aborted ||
+          payload.agent !== ports.agent || continuation.hold) return false;
+      const frame = ports.read();
+      if (ports.advice.idleBlocked(frame) || !executionGate({ ...ports, read: () => frame }, payload.agent)()) return false;
+      if (!continuation.rest('no-progress', ports)) return false;
+      count = 0;
+      return true;
+    },
   };
 }
 
