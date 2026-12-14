@@ -1,5 +1,21 @@
 # Registry 分发记录
 
+## rc.37 GitHub 预发布
+
+[发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.37) · [一体包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.37/jcs130-dsh-minecraft-agent-0.3.0-rc.37.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.37/jcs130-dsh-minecraft-agent-0.3.0-rc.37.tgz.sha256) · [安装及升级](../README-INSTALL.md)
+
+[标签提交 1b3a211](https://github.com/jcs130/dsh-minecraft-agent/commit/1b3a211732bd23fe4f0d9fea1e5d0adf96adab63) 包含新的启停流程、角色卡记忆复用与升级页。Node.js 24.19.0 本地回归共 429 项，419 通过、0 失败、10 跳过。8 项需要更新的身体接口，2 项依赖外部 Harness² worker。
+
+[GitHub Actions 构建和发布](https://github.com/jcs130/dsh-minecraft-agent/actions/runs/49308152574)在 Windows 上以 LF 检出和 npm 10.9.2 重建。公开包共 151,274,275 字节，小于旧更新器的 150 MiB 限制。云端、本地候选、公开下载和校验附件的 SHA-256 一致，为 `362287bcd752e2b5377cb650e702c3d1dc8462eaa30362e2ea9b89f47eb1da68`。
+
+[公开升级测试](https://github.com/jcs130/dsh-minecraft-agent/actions/runs/49309211213)使用 rc.36 发布包中的原版更新器。rc.34、rc.35、rc.36 的更新器源码一致，三个版本都能在包含预览版的通道找到 rc.37。rc.36 下载和校验通过。云端测试没有运行 DSH 插件管理器，返回 `manual-required`。仅稳定版通道不接收此版本。
+
+Windows 隔离安装使用同一个 DSH 0.2.1-rc.2 profile，从 rc.36 本地一体包升级至 rc.37。直连和托管核心均为 preview.353，Viewer、MCP 和千灯纪可选资料包 .110 验证通过。pnpm 单独检查时提示缺少宿主依赖，DSH 运行时解析器已从宿主提供这些依赖。未升级现役实例、连接游戏或调用外部模型。
+
+另一个隔离 profile 用原版 rc.36 更新器、模拟的列表与下载通道和实际的 rc.37 归档，接入 DSH 官方插件管理器。安装返回 `enabled=true`、`exitCode=0` 和 `restart-required/no-hmr`，新进程确认已是 rc.37。是否需要重启由宿主决定。旧版如提示手动安装，请在同一个 DSH profile 内通过「插件 → 添加插件」选择本地一体包。
+
+本次仅发布 GitHub 预发布版，npm 和市场索引未变。需要重建发布包时请检出标签，以下记录属于历史版本。
+
 ## rc.36 GitHub 预发布
 
 [发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.36) · [一体包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.36/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.36/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz.sha256) · [安装及升级](../README-INSTALL.md)
