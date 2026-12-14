@@ -94,3 +94,47 @@ test('Qwen preserves legacy nested tool results and explicit authentication', as
     { role: 'tool', tool_call_id: 'old-call', content: '(no output)' },
   ]);
 });
+
+test('Qwen rejects credentials and ambiguous suffixes in endpoint settings before registration', () => {
+  for (const baseURL of ['https://u:private@example.invalid/v1', 'http://localhost/v1?token=private',
+    'http://localhost/v1#private', 'file:///private', 'private']) {
+    assert.throws(() => register(packaged.apply, { baseURL }), error =>
+      error.code === 'INVALID_REQUEST' && !String(error).includes('private'));
+  }
+});
+
+test('Qwen keeps endpoint paths, credentials and echoed upstream content out of diagnostics', async t => {
+  const marker = 'fixture-private-value';
+  const logs = [];
+  let adapter, reply;
+  const config = { baseURL: 'http://localhost:8080/' + marker, apiKey: marker, debug: true };
+  packaged.apply({ logger: { info(line) { logs.push(line); } }, llm: {
+    registerAdapter(_routes, value) { adapter = value; },
+  } }, config);
+  t.mock.method(console, 'log', line => logs.push(line));
+  t.mock.method(globalThis, 'fetch', async (_url, options) => reply(options.headers.authorization));
+  const stream = () => Array.fromAsync(adapter.stream({ provider: PROVIDER, model,
+    messages: [createUserMessage({ content: text('observe') })] }));
+  for (const [code, response] of [
+    ['AUTH', echo => Response.json({ error: { message: echo } }, { status: 401 })],
+    ['RATE_LIMIT', echo => Response.json({ error: { message: echo } }, { status: 429 })],
+    ['CONTEXT_WINDOW_EXCEEDED', echo => Response.json({ error: {
+      message: 'maximum context length exceeded ' + echo, code: 'context_length_exceeded',
+    } }, { status: 400 })],
+    ['TRANSPORT', echo => { throw new Error(echo); }],
+    ['MALFORMED_RESPONSE', echo => new Response('data: ' + echo + '\n\n')],
+    ['STREAM_CLOSED', echo => new Response(new ReadableStream({ start(c) { c.error(new Error(echo)); } }))],
+  ]) {
+    reply = response;
+    await assert.rejects(stream(), error => {
+      assert.equal(error.code, code);
+      assert.equal(error.cause, undefined);
+      assert.ok(!String(error).includes(marker) && !JSON.stringify(error).includes(marker));
+      return true;
+    });
+  }
+  reply = echo => new Response('data: ' + JSON.stringify({ choices: [{ finish_reason: echo }] }) + '\n\ndata: [DONE]\n\n');
+  const finish = (await stream()).at(-1);
+  assert.equal(finish.reason.failure.code, 'UNKNOWN_FINISH_REASON');
+  assert.ok(!JSON.stringify([finish, logs]).includes(marker));
+});

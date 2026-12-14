@@ -126,7 +126,7 @@ function wireEffort(effort: ReasoningEffortIdType | undefined): string {
     return value
   }
   throw new LlmError(
-    `Qwen local does not support reasoning effort "${value}"`,
+    'Unsupported local Qwen reasoning effort',
     'UNSUPPORTED_REASONING_EFFORT',
   )
 }
@@ -412,8 +412,8 @@ function mapFinishReason(
       return {
         kind: 'error',
         failure: {
-          message: `model stopped: ${reason}`,
-          code: reason.toUpperCase(),
+          message: 'Qwen local returned an unknown finish reason',
+          code: 'UNKNOWN_FINISH_REASON',
         },
       }
   }
@@ -509,7 +509,7 @@ async function* translate(payloads: AsyncIterable<string>): AsyncGenerator<Strea
       chunk = JSON.parse(payload)
     } catch {
       throw new LlmError(
-        `malformed SSE payload: ${payload.slice(0, 120)}`,
+        'Qwen local returned a malformed SSE payload',
         'MALFORMED_RESPONSE',
       )
     }
@@ -579,7 +579,7 @@ async function* translate(payloads: AsyncIterable<string>): AsyncGenerator<Strea
 /** Map an HTTP status + provider error body to a stable LlmError code. */
 function httpErrorCode(status: number, error: Record<string, unknown> | undefined): string {
   if (status === 401 || status === 403) return 'AUTH'
-  const detail = [error?.code, error?.type, error?.message].filter(Boolean).join(' ')
+  const detail = [error?.code, error?.type, error?.message].filter(value => typeof value === 'string').join(' ')
   if (isQuotaExceededError(detail)) return 'QUOTA'
   if (status === 429) return 'RATE_LIMIT'
   if (status === 400) {
@@ -590,13 +590,22 @@ function httpErrorCode(status: number, error: Record<string, unknown> | undefine
   return `HTTP_${status}`
 }
 
+function endpoint(value: string): string {
+  const url = URL.parse(value)
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
+      url.href.includes('?') || url.href.includes('#')) {
+    throw new LlmError('Expected an HTTP(S) base URL without credentials, query or fragment', 'INVALID_REQUEST')
+  }
+  return url.href.replace(/\/+$/, '')
+}
+
 /** The thin transport adapter: fetch + SSE against a local vLLM endpoint. */
 export class QwenLocalAdapter extends LlmAdapter {
   private readonly config: QwenLocalAdapterOptions
 
   constructor(config: QwenLocalAdapterOptions) {
     super()
-    this.config = config
+    this.config = { ...config, baseURL: endpoint(config.baseURL) }
   }
 
   providerInfo(provider: string): LlmProviderInfo {
@@ -635,8 +644,7 @@ export class QwenLocalAdapter extends LlmAdapter {
   async *stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
     if (this.config.debug) {
       console.log(
-        `[llm-qwen-local] STREAM model=${options.model} msgs=${options.messages.length} ` +
-          `tools=${options.tools?.length ?? 0} purpose=${options.purpose ?? '-'}`,
+        `[llm-qwen-local] STREAM msgs=${options.messages.length} tools=${options.tools?.length ?? 0}`,
       )
     }
     const body = await serializeRequest(options, this.config, options.signal)
@@ -657,24 +665,19 @@ export class QwenLocalAdapter extends LlmAdapter {
         body: payload,
         signal: options.signal,
       })
-    } catch (error) {
+    } catch {
       if (options.signal?.aborted) {
-        throw new LlmError('request aborted by caller', 'ABORTED', { cause: error })
+        throw new LlmError('request aborted by caller', 'ABORTED')
       }
-      throw new LlmError(
-        `Qwen local API request to ${this.config.baseURL} failed`,
-        'TRANSPORT',
-        { cause: error },
-      )
+      throw new LlmError('Qwen local API request failed', 'TRANSPORT')
     }
 
     if (!response.ok) {
-      let message = `Qwen local API error (HTTP ${response.status})`
+      const message = `Qwen local API error (HTTP ${response.status})`
       let providerError: Record<string, unknown> | undefined
       try {
         const parsed = (await response.json()) as { error?: Record<string, unknown> }
         providerError = parsed.error
-        if (typeof providerError?.message === 'string') message = providerError.message
       } catch {
         /* non-JSON error body */
       }
@@ -686,13 +689,19 @@ export class QwenLocalAdapter extends LlmAdapter {
     if (!response.body) {
       throw new LlmError('Qwen local API returned no response body', 'EMPTY_RESPONSE')
     }
-    yield* translate(parseSse(response.body))
+    try {
+      yield* translate(parseSse(response.body))
+    } catch (error) {
+      if (options.signal?.aborted) throw new LlmError('request aborted by caller', 'ABORTED')
+      if (error instanceof LlmError) throw error
+      throw new LlmError('Qwen local response stream interrupted', 'STREAM_CLOSED')
+    }
   }
 }
 
 /** Register the adapter for the `qwen-local` provider route on `ctx.llm`. */
 export function apply(ctx: Context, config: QwenLocalPluginConfig = {}): void {
-  const baseURL = (config.baseURL ?? DEFAULT_BASE_URL).replace(/\/+$/, '')
+  const baseURL = config.baseURL ?? DEFAULT_BASE_URL
   const apiKey = config.apiKey ?? DEFAULT_API_KEY
   const models = config.models ?? DEFAULT_MODELS
   const defaultContextWindow = config.defaultContextWindow ?? DEFAULT_CONTEXT_WINDOW
@@ -730,6 +739,6 @@ export function apply(ctx: Context, config: QwenLocalPluginConfig = {}): void {
 
   ctx.llm.registerAdapter([PROVIDER], adapter)
   ctx.logger.info(
-    `llm-qwen-local: registered provider route "${PROVIDER}" -> ${baseURL} (models: ${models.map((m) => m.id).join(', ')})`,
+    `llm-qwen-local: registered provider route "${PROVIDER}" (${models.length} models)`,
   )
 }
