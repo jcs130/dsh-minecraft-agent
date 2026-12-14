@@ -1,6 +1,6 @@
 # DSH Desktop 与实验室
 
-下文的操作按钮以开发分支为准，旧版界面可能不同。Mineflayer 默认自动协商协议。网页缺少对应版本的预制材质时会显示兼容画面，侧栏保留 DSH 原生推理、工具和回答。
+下文的操作按钮以 rc.37 为准，旧版界面可能不同。Mineflayer 默认自动协商协议。网页缺少对应版本的预制材质时会显示兼容画面，侧栏保留 DSH 原生推理、工具和回答。
 
 DeepSeek Harness 官方 Windows 安装器的当前版本为 **0.2.2-rc.5**，内置 Node.js 24.21.0 和 pnpm 11.28.5。Desktop 通过 Electron 的 `dsh-app://app` 加载共用 Web 客户端，插件沿用 `web` 客户端入口。桌面程序、Web 命令行和插件有各自的版本号，Desktop 的插件依赖和 profile 锁文件由桌面程序管理。[DeepSeek 官方下载](https://www.deepseek.com/harness/) · [Desktop 更新清单](https://download.deepseek.com/dsh-desk/feeds/win-x64/stable.yml)
 

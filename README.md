@@ -1,10 +1,10 @@
 # DSH Minecraft Agent
 
-**[0.3.0-rc.36 GitHub 预发布](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.36)** · [下载一体包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.36/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.36/jcs130-dsh-minecraft-agent-0.3.0-rc.36.tgz.sha256)
+**[0.3.0-rc.37 GitHub 预发布](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.37)** · [下载一体包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.37/jcs130-dsh-minecraft-agent-0.3.0-rc.37.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.37/jcs130-dsh-minecraft-agent-0.3.0-rc.37.tgz.sha256)
 
-Node.js 24。直连与托管均使用 `agent-mc-world@0.5.7-rc.160-preview.353`，内含 Viewer 和 Web Console。已有 rc.34 或 rc.35 可在插件内检查预发布更新。遇到 GitHub API 限流时可以[直接安装一体包](README-INSTALL.md)。npm 仍为旧版。参见[模型与 Harness² 配置](docs/harness2.md)和[发布前验收](docs/verification-353/README.md)。
+Node.js 24。直连与托管均使用 `agent-mc-world@0.5.7-rc.160-preview.353`，内含 Viewer 和 Web Console。使用 rc.34、rc.35 或 rc.36 时，先停止游戏，再从「DSH 插件」检查预发布更新。升级后入口为「版本更新」。遇到 GitHub API 限流时可以[直接安装一体包](README-INSTALL.md)。npm 仍为旧版。参见[模型与 Harness² 配置](docs/harness2.md)和[发布前验收](docs/verification-353/README.md)。
 
-## 开始游戏（开发分支界面）
+## 开始游戏
 
 1. 在 DSH 选好主模型，打开侧栏 **Minecraft → 连接与目标**，填服务器地址、登录方式和游戏账号。首次目标可留空。
 2. 点 **保存并开始游戏**，等到显示 **游戏已连接**，再在右侧会话下达任务。只想先填资料就点 **仅保存配置**。
@@ -15,7 +15,7 @@ Node.js 24。直连与托管均使用 `agent-mc-world@0.5.7-rc.160-preview.353`�
 
 **版本更新** 里可随时检查更新。安装前先结束游戏，按提示重启 DSH。详见 [Desktop 操作说明](docs/desktop.md)。
 
-**当前开发分支的持续运行需要明确开启。** 新建配置默认使用有限预算。勾选连接页的「持续自主运行」或显式设置 `autonomy.mode` 为 `continuous` 后，原目标可跨 40 轮窗口继续运行。已保存的持续运行设置保留，主人手动暂停或断开仍然有效。见[持续运行说明](docs/continuous-autonomy.md)。
+**持续运行需要明确开启。** 新建配置默认使用有限预算。勾选连接页的「持续自主运行」或显式设置 `autonomy.mode` 为 `continuous` 后，原目标可跨 40 轮窗口继续运行。已保存的持续运行设置保留，主人手动暂停或断开仍然有效。见[持续运行说明](docs/continuous-autonomy.md)。
 
 ## 历史版本记录
 
@@ -63,7 +63,7 @@ Node.js 24。直连与托管均使用 `agent-mc-world@0.5.7-rc.160-preview.353`�
 
 ## 当前版本
 
-GitHub 预发布一体包为 **0.3.0-rc.36**，核心为 **0.5.7-rc.160-preview.353**。可选千灯纪包为 **0.5.0-rc.50-preview.110**。普通服务器选择 `none`。本次未更新 npm 和市场索引。
+GitHub 预发布一体包为 **0.3.0-rc.37**，核心为 **0.5.7-rc.160-preview.353**。可选千灯纪包为 **0.5.0-rc.50-preview.110**。普通服务器选择 `none`。本次未更新 npm 和市场索引。
 
 新增可选的 [Harness² 练习接入](docs/harness2.md)，复用 DSH 内置模型路由；默认关闭。显式配置后通过 mc_practice 比较原版、候选及留出场景，结果进入核心的方法库和现有游戏记忆，不自动采用或恢复线上 Agent。
 

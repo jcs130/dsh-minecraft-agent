@@ -14,6 +14,14 @@ test('npm name is scoped and resolves through package self-reference', () => {
   assert.match(require.resolve(`${pkg.name}/lib/plugins/mc-harness.mjs`), /mc-harness\.mjs$/);
 });
 
+test('managed release metadata and the lockfile identify the shipped adapter version', () => {
+  const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
+  const sources = JSON.parse(readFileSync(new URL('../candidate-sources.json', import.meta.url), 'utf8'));
+  assert.equal(lock.version, pkg.version);
+  assert.equal(lock.packages[''].version, pkg.version);
+  assert.equal(sources.adapterVersion, pkg.version);
+});
+
 test('browser bundle registers under the npm package name DSH loads it by', () => {
   const banner = readFileSync(new URL('../scripts/build-harness.mjs', import.meta.url), 'utf8');
   assert.ok(banner.includes(`id:${JSON.stringify(pkg.name)}`));
