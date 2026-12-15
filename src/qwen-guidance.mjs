@@ -9,6 +9,7 @@ const rules = new Map([
     'eventWaitGuidance', 'observationGuidance', 'readbackGuidance']],
   ['minecraft:plan-review', ['guidance', 'motionReview.guidance']],
   ['minecraft:method-progress', ['guidance']],
+  ['minecraft:decision-review', ['guidance']],
 ])
 const reference = '本字段沿用上文最近一次完整规则。只沿用规则，状态以本帧为准。'
 const metrics = channel('dsh.minecraft.qwen.guidance')
@@ -32,13 +33,24 @@ function snapshot(message) {
   return { parts, scope: JSON.stringify([autonomy.goalId, autonomy.mode, events.run]), reset: facts.kind === 'snapshot' }
 }
 
+// DSH records tool catalogue changes in the durable transcript. This adapter
+// already declares the complete current schema on every call. Pure name-only
+// deltas serialize to an empty user turn and must not hide a real instruction.
+export function toolRegistryDelta(message) {
+  return message?.role === 'developer' && message.source?.kind === 'tool-registry'
+    && Array.isArray(message.content) && message.content.length > 0
+    && message.content.every(block => ['tool-addition','tool-removal'].includes(block?.type)
+      && typeof block.toolName === 'string' && block.toolName.length > 0
+      && Object.keys(block).every(k => k === 'type' || k === 'toolName'))
+}
+
 export function reuseMinecraftGuidance(messages) {
   let scope, previous = new Map()
   let frames = 0, shortened = 0, savedChars = 0
   const result = messages.map(message => {
     // A new request starts from the actual visible history. A checkpoint,
     // owner message, cleared surface or malformed frame starts a new baseline.
-    if (message.role === 'assistant' || message.role === 'tool') return message
+    if (message.role === 'assistant' || message.role === 'tool' || toolRegistryDelta(message)) return message
     if (message.role !== 'user' || message.source?.kind !== 'runtime-context') {
       previous.clear()
       return message
@@ -58,6 +70,7 @@ export function reuseMinecraftGuidance(messages) {
         // Exact round trip protects unknown SDK values and numeric precision.
         if (!record || JSON.stringify(record) !== raw) continue
         if (name === 'minecraft:plan-review' && record.protocol !== 'agent-mc-plan-review/v1') continue
+        if (name === 'minecraft:decision-review' && record.protocol !== 'agent-mc-decision-review/v1') continue
         if (name === 'minecraft:method-progress' && record.protocol !== 'dsh-mc-method-progress/v1') continue
         for (const path of fields) {
           const [first, second] = path.split('.')

@@ -48,6 +48,7 @@ async function atomicJson(file,value) {
 }
 const messages={INVALID_ADDRESS:'请填写有效的服务器地址，例如 mc.example.com:25565。',INVALID_USERNAME:'离线角色名需为 1–16 位字母、数字或下划线；正版账号请填账号标识。',
   UPDATE_BUSY:'正在检查或安装插件更新，请稍后重试。',UPDATE_RESTART:'插件已安装，请完全退出并重启 DSH 后再连接游戏。',
+  INVALID_COMPANIONS:'请用逗号分隔游戏账号，每个名字用 3 到 16 位字母、数字或下划线。',
   INVALID_PROFILE:'角色或偏好配置无效；请检查长度、开关、预设及向量服务配置。',INVALID_SKIN:'皮肤须为可解码的 64×64 或 64×32 PNG，最大 256 KiB。',
   INVALID_SESSION_SELECTION:'这个服务器和账号的会话指向无法读取，原会话与笔记已保留。',
   MANAGED_GOALS_UNAVAILABLE:'开启托管任务需安装包含托管核心的插件包，也可关闭托管任务后连接。',
@@ -92,6 +93,8 @@ function selectedConversation(config, fallbackName) {
     identity: basename(config.dataDir),
     sessionKey: config.sessionKey ?? null,
     managedGoals: config.managedGoals === true,
+    ...(config.autonomy?.partyAssist===false?{partyAssist:false}:{}),
+    ...(config.autonomy?.readJournalOnResume===false?{readJournalOnResume:false}:{}),
     serverMode: config.serverMode ?? config.serverPack ?? 'none',
     goalMode: config.goalMode ?? (config.goal ? 'custom' : 'manual'),
     ...(config.goalMode !== 'server' && config.goal ? {goal:config.goal}:{}),
@@ -332,7 +335,8 @@ export async function createQuickSetup({directory,parseAddress,selection,modelIn
       if(route.reasoningEffort!==undefined)config.reasoningEffort=String(route.reasoningEffort);
       else delete config.reasoningEffort;
       const max=info?.context?.contextWindow;
-      config.contextTokens=Number.isSafeInteger(max)&&max>0?max:131072;
+      const supported=Number.isSafeInteger(max)&&max>0?max:131072;
+      config.contextTokens=profile.contextTokenLimit?Math.min(profile.contextTokenLimit,supported):supported;
       config.consolePort=await allocatePort();config.minecraft.viewerPort=profile.viewerEnabled?await allocatePort():0;
       for(let i=0;i<4&&config.minecraft.viewerPort&&config.consolePort===config.minecraft.viewerPort;i++)config.minecraft.viewerPort=await allocatePort();
       if(config.consolePort===config.minecraft.viewerPort)throw Error('PORT_UNAVAILABLE');
@@ -401,6 +405,13 @@ export async function createQuickSetup({directory,parseAddress,selection,modelIn
         if(fields.auth==='microsoft'&&fields.name.toLowerCase()===fields.username.toLowerCase())fields.name='Minecraft Agent';
         if (previous && input.version === undefined) fields.version = previous.version;
         const base = (card || requestedCard==='new') ? {...previousProfile,...personaFields(card??profileSettings())} : previousProfile;
+        // Social consent belongs to this account and card, never to the shared
+        // persona. Older clients may submit the entire outgoing form again.
+        if(switchesCard || (saved && !same)){
+          edits.companionAccounts=switchesCard?'':previousProfile.companionAccounts??'';
+          edits.partyReplies=!switchesCard&&previousProfile.partyReplies===true;
+        }
+        if(serverPack!=='qiandengji'||managedGoals||previous?.partyAssist===false)edits.partyReplies=false;
         const nextProfile = profileSettings(edits,base);
         const route=resolveSystem2Route(nextProfile);
         if(connect&&(!route?.provider||!route?.model))throw Error('MODEL_NOT_CONFIGURED');
@@ -465,7 +476,12 @@ export async function createQuickSetup({directory,parseAddress,selection,modelIn
         }:{mode:'off'};
         const config=playConfig({enabled:connect,managedGoals,handleSignals:false,name:fields.name,dataDir,personaFile,serverPack,serverMode,goalMode,
           ...(goalMode==='server'?{playStyle:'server'}:{}),maxTokens:6000,minStepIntervalMs:250,
-          minecraft,system1,autonomousWake:nextProfile.autonomousWake,autonomy:{mode:nextProfile.continuousAutonomy?'continuous':'bounded'},wake:{publicChat:nextProfile.listenPublicChat},tools:{profile:nextProfile.toolProfile},...(sessionKey?{sessionKey}:{}),...(nextProfile.dshPreset?{dshPreset:nextProfile.dshPreset}:{}),...(fields.goal?{goal:fields.goal}:{}),
+          minecraft,system1,autonomousWake:nextProfile.autonomousWake,autonomy:{mode:nextProfile.continuousAutonomy?'continuous':'bounded',
+            ...(nextProfile.continuousAutonomy&&!managedGoals&&nextProfile.companionAccounts
+                ?{companions:nextProfile.companionAccounts.split(', ')}:{}),
+            ...(nextProfile.partyReplies?{partyReplies:true}:{}),
+            ...(previous?.partyAssist===false?{partyAssist:false}:{}),
+            ...(previous?.readJournalOnResume===false?{readJournalOnResume:false}:{})},wake:{publicChat:nextProfile.listenPublicChat},tools:{profile:nextProfile.toolProfile},...(sessionKey?{sessionKey}:{}),...(nextProfile.dshPreset?{dshPreset:nextProfile.dshPreset}:{}),...(fields.goal?{goal:fields.goal}:{}),
           characterId:card.id,characterCardDir:cards.dir(card.id)});
         const next={schema:'dsh-mc-quick-setup/v2',fields:{address:`${fields.host.includes(':')?'['+fields.host+']':fields.host}:${fields.port}`,
           username:fields.username,auth:fields.auth,version:fields.version,name:fields.name,goal:fields.goal},config};

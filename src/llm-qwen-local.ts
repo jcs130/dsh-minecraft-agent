@@ -7,7 +7,7 @@
  * @module llm-qwen-local
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { reuseMinecraftGuidance } from './qwen-guidance.mjs'
+import { reuseMinecraftGuidance, toolRegistryDelta } from './qwen-guidance.mjs'
 import type {
   ImageAttachmentRef,
   StoredImageAttachment,
@@ -298,7 +298,7 @@ async function serializeRequest(
     messages.push({ role: 'system', content: options.system })
   }
   const history = adapter.reuseMinecraftGuidance
-    ? reuseMinecraftGuidance(options.messages)
+    ? reuseMinecraftGuidance(options.messages).filter((m: Message) => !toolRegistryDelta(m))
     : options.messages
   messages.push(...(await serializeMessages(history, adapter.readImage, signal)))
 

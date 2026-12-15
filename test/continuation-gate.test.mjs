@@ -246,6 +246,23 @@ test('a fresh nearby SDK bank is only a current-body reference; projection canno
      options:{schema:'minecraft-options/v1',context:{sampledAt:new Date(now-40).toISOString(),backend:'mineflayer',
        inWater:true,headInWater:false,travelling:false,currentVehicle:null,bodyTask:null,bodyRestriction:null,
        confirmedShore:{source:'nearby-observed',at:[3,61,10],distanceBlocks:9}}}}}
+ const back=structuredClone(f)
+ back.facts.decisionStability.position=[-819.22,61.5,-581.22]
+ Object.assign(back.facts.options.context,{waterCrossing:'long_water',oxygen:null,
+   confirmedShore:{source:'last-confirmed-shore',at:[-777,64,-568],distanceBlocks:45}})
+ assert.deepEqual(observedShore(back),{source:'last-confirmed-shore',worldKey:'minecraft:overworld',
+   at:[-777,64,-568],distanceBlocks:45,observedAt:now-40})
+ for(const change of [
+   (t,d,c)=>c.confirmedShore.source='nearby-observed',(t,d,c)=>c.waterCrossing='ditch',
+   (t,d,c)=>c.confirmedShore.distanceBlocks=8,(t,d,c)=>c.confirmedShore.at[1]=75,
+   (t,d,c)=>c.oxygen=1,(t,d)=>d.position[0]-=9,(t,d,c)=>c.confirmedShore.at[0]=100,
+   (t,d,c)=>c.headInWater=true,(t,d)=>d.route.fighting=true,(t,d)=>d.guards.nativePending=true,
+   t=>t.facts.world.key='*',t=>t.nowMs+=5000,t=>t.ready=false
+ ]){
+   const t=structuredClone(back)
+   change(t,t.facts.decisionStability,t.facts.options.context)
+   assert.equal(observedShore(t),undefined,String(change))
+ }
  const first=observedShore(f)
  assert.deepEqual(first,{worldKey:'minecraft:overworld',at:[3,61,10],distanceBlocks:9,observedAt:now-40})
  first.at[0]=777

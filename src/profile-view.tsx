@@ -2,7 +2,7 @@ import {useState,useEffect} from 'react';
 import {objectives,selectPack} from './play-defaults.mjs';
 import {NotebookView} from './notebook-view';
 import {CharacterCardPanel,CARD_CSS} from './character-card-view';
-const defaults={address:'',username:'',auth:'offline',version:'auto',name:'',goal:'',serverMode:'auto',goalMode:'server',personaPreset:'custom',personality:'',backstory:'',initialMemory:'',continuousAutonomy:true,autonomousWake:true,autoConnectOnStartup:false,managedGoals:false,mineralVision:false,viewerEnabled:true,listenPublicChat:true,toolProfile:'full',skinModel:'classic',useLocalSkin:false,notebookMode:'local-vector',minedojoIndexFile:'',minedojoRetrieval:'hybrid',embeddingEndpoint:'',embeddingModel:'',embeddingKeyEnv:'',dshPreset:'',newSession:false,characterId:'',mainModelProvider:'',mainModelId:'',system1Mode:'off',system1Protocol:'native',system1Endpoint:'',system1Model:'',system1ApiKeyEnv:'',system1TimeoutMs:2000,system1CombatMode:'shadow',autoCheckUpdates:true,autoInstallUpdates:false,updateChannel:'prerelease'};
+const defaults={address:'',username:'',auth:'offline',version:'auto',name:'',goal:'',serverMode:'auto',goalMode:'server',personaPreset:'custom',personality:'',backstory:'',initialMemory:'',continuousAutonomy:true,autonomousWake:true,companionAccounts:'',partyReplies:false,contextTokenLimit:0,autoConnectOnStartup:false,managedGoals:false,mineralVision:false,viewerEnabled:true,listenPublicChat:true,toolProfile:'full',skinModel:'classic',useLocalSkin:false,notebookMode:'local-vector',minedojoIndexFile:'',minedojoRetrieval:'hybrid',embeddingEndpoint:'',embeddingModel:'',embeddingKeyEnv:'',dshPreset:'',newSession:false,characterId:'',mainModelProvider:'',mainModelId:'',system1Mode:'off',system1Protocol:'native',system1Endpoint:'',system1Model:'',system1ApiKeyEnv:'',system1TimeoutMs:2000,system1CombatMode:'shadow',autoCheckUpdates:true,autoInstallUpdates:false,updateChannel:'prerelease'};
 const tabs=[['connection','连接与目标'],['persona','角色卡与记忆'],['notebook','服务器笔记'],['perception','感知与工具'],['plugins','DSH 插件'],['updates','版本更新']];
 const cardFields=['name','personality','personaPreset','backstory','initialMemory','skinModel'];
 const identityFields = ['address', 'auth', 'username'];
@@ -38,6 +38,8 @@ export function QuickSetupView({state,onAction,onBack,initialTab='connection',co
     ||fields.auth!==original.auth||fields.username.trim()!==original.username.trim());
   const destination=changedIdentity&&!editedFields.has('characterId');
   const switchingCard=!changedIdentity&&!!original.hasSession&&!!fields.characterId&&fields.characterId!==original.characterId;
+  const changingCompanionCard=saved&&!!fields.characterId&&fields.characterId!==original.characterId;
+  const canReply=!!fields.continuousAutonomy&&!fields.managedGoals&&!changedIdentity&&!changingCompanionCard&&!!fields.companionAccounts.trim();
   const pendingCard=!!skin||cardFields.some(key=>editedFields.has(key));
   const dirty=!!password||!!skin||editedFields.size>0;
   const [inspectionChannel,setInspectionChannel]=useState<string>();
@@ -98,6 +100,10 @@ export function QuickSetupView({state,onAction,onBack,initialTab='connection',co
           .filter(k=>!identityFields.includes(k)&&!editedFields.has(k)).map(k=>[k,(away?defaults:original)[k]]))}));
       }
     }
+    if(key==='companionAccounts'){
+      updateFields({companionAccounts:value,partyReplies:false});
+      return;
+    }
     if(key==='goalMode'){
       const auto=value==='server';
       updateFields({goalMode:value,continuousAutonomy:auto,autonomousWake:auto,
@@ -119,6 +125,7 @@ export function QuickSetupView({state,onAction,onBack,initialTab='connection',co
       .map(key=>[key,fields[key]])):{...fields};
     if(activeCard)for(const key of cardFields)if(!editedFields.has(key))delete draft[key];
     if(fields.goalMode!=='custom'&&'goal' in draft)draft.goal='';
+    if(changedIdentity||changingCompanionCard){delete draft.companionAccounts;delete draft.partyReplies;}
     if(newSession)draft.newSession=true;
     try{
       const value=await onAction(kind,kind==='save'||kind==='configure'
@@ -311,6 +318,17 @@ export function QuickSetupView({state,onAction,onBack,initialTab='connection',co
         <h2>启动与自主行动</h2>
         <label className="mc-toggle"><input type="checkbox" disabled={fields.goalMode==='manual'} checked={fields.continuousAutonomy} onChange={field('continuousAutonomy')}/><span><strong>持续自主运行</strong><small>自主游玩默认开启。完成阶段后继续选择下一步。自定义目标默认按有限任务运行。</small></span></label>
         <label className="mc-toggle"><input type="checkbox" disabled={!fields.continuousAutonomy} checked={fields.continuousAutonomy && fields.autonomousWake} onChange={field('autonomousWake')}/><span><strong>空闲时自主唤醒</strong><small>需先开启持续自主运行并设置目标。空闲时提醒当前会话检查目标，暂停、断开或目标结束后停止。</small></span></label>
+        <label>同行玩家账号<input type="text" value={changedIdentity||changingCompanionCard?'':fields.companionAccounts}
+          disabled={!fields.continuousAutonomy||fields.managedGoals||changedIdentity||changingCompanionCard}
+          maxLength={1024} onChange={field('companionAccounts')} placeholder="留空关闭。多个账号用逗号分开"/></label>
+        <small>{changedIdentity||changingCompanionCard?'先保存切换，再确认新账号的同行名单。':'仅限当前账号和角色卡。核心支持时，依据亲眼所见的附近玩家决定是否交流或同行。不会自动同意邀请。'}</small>
+        {pack==='qiandengji'&&<label className="mc-toggle"><input type="checkbox"
+          disabled={!canReply} checked={canReply&&fields.partyReplies} onChange={field('partyReplies')}/>
+          <span><strong>允许回复正式集结</strong>仅在核心支持、两名队员在线且对方在名单内时，可自主回应一次。未确认送达不重发。旧核心只查队伍。</span></label>}
+        <label>游戏上下文上限<select value={fields.contextTokenLimit} onChange={field('contextTokenLimit')}>
+          <option value={0}>跟随模型</option><option value={131072}>128K</option>
+          <option value={65536}>64K</option><option value={32768}>32K</option></select></label>
+        <small>上限只作用于当前游戏会话，模型支持的长度更小时按较小值使用。不会改动推理服务和其他会话。</small>
         <label className="mc-toggle"><input type="checkbox" checked={fields.autoConnectOnStartup} onChange={field('autoConnectOnStartup')}/><span><strong>启动 DSH 时自动连接游戏</strong><small>默认关闭，打开 DSH 时不会直接进服；开启后才会在启动时自动连接。</small></span></label>
         <label className="mc-toggle"><input type="checkbox" checked={fields.managedGoals} disabled={(automatic||pack==='qiandengji'||!state.managedGoalsAvailable)&&!fields.managedGoals} onChange={field('managedGoals')}/><span><strong>启用托管任务</strong><small>{automatic||pack==='qiandengji'?'自主游玩由当前会话驱动。托管派工可在普通服选择自定义目标或不新建目标后开启。':state.managedGoalsAvailable?'沿用当前游戏账号和 DSH 默认模型。连接后，在 Minecraft 会话中说「把走到橡树旁交给托管任务，到了告诉我」。':'开启需安装包含托管核心的插件包。'}</small></span></label>
         <h2>会话</h2>

@@ -74,7 +74,14 @@ export function profileSettings(input={},previous={}) {
   if(!['prerelease','stable'].includes(updateChannel))throw Error('INVALID_PROFILE');
   const continuousAutonomy=boolean(value.continuousAutonomy,false);
   const autonomousWake=boolean(value.autonomousWake,false) && continuousAutonomy;
+  const peerNames=text(value.companionAccounts??'',1024).split(/[,\s，、]+/u).filter(Boolean);
+  if(peerNames.some(n=>!/^[A-Za-z0-9_]{3,16}$/.test(n)))throw Error('INVALID_COMPANIONS');
+  const companionAccounts=[...new Set(peerNames)].join(', ');
+  const partyReplies=boolean(value.partyReplies,false) && continuousAutonomy && !!companionAccounts;
+  const contextTokenLimit=integer(value.contextTokenLimit,0,0,131072);
+  if(![0,32768,65536,131072].includes(contextTokenLimit))throw Error('INVALID_PROFILE');
   return {personaPreset,personality,backstory,initialMemory,dshPreset,notebookMode,minedojoIndexFile,minedojoRetrieval,embeddingEndpoint,embeddingModel,embeddingKeyEnv,
+    companionAccounts,partyReplies,contextTokenLimit,
     toolProfile,skinModel,continuousAutonomy,autonomousWake,autoConnectOnStartup:boolean(value.autoConnectOnStartup,false),
     mineralVision:boolean(value.mineralVision,false),viewerEnabled:boolean(value.viewerEnabled,true),listenPublicChat:boolean(value.listenPublicChat,true),
     useLocalSkin:boolean(value.useLocalSkin,false),serverSkins:boolean(value.serverSkins,true),

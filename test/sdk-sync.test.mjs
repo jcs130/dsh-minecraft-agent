@@ -68,7 +68,7 @@ test('changed lock graph, executable mappings, lifecycle hooks and Viewer all re
 import {mkdtemp,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {checkProfile,emptyOutput,release} from '../scripts/release-verified.mjs'
+import {checkProfile,emptyOutput,packedSdkGate,release} from '../scripts/release-verified.mjs'
 test('a verified release requires a clean destination and two matching installed SDKs with the Viewer',async t=>{
  const out=await mkdtemp(join(tmpdir(),'dsh-release-gate-'))
  t.after(()=>rm(out,{recursive:true,force:true}))
@@ -82,4 +82,16 @@ test('a verified release requires a clean destination and two matching installed
    serverPackVersion:'3',sharedPhysicalCore:true,productionTsxDependency:false}
  assert.equal(checkProfile(actual,expected),actual)
  for(const field of Object.keys(actual))assert.throws(()=>checkProfile({...actual,[field]:undefined},expected))
+})
+
+test('verified releases replay the exact Viewer archive when the SDK exports autonomy',()=>{
+ const source={version:'1.0.0',sha256:'a'.repeat(64)}
+ const installed={name:'agent-mc-world',version:source.version,exports:{'./learning':'./learning.js'}}
+ const tgz='example dir/candidate.tgz'
+ assert.equal(packedSdkGate(installed,source,tgz),null)
+ installed.exports['./autonomy']={import:'./api.js'}
+ assert.deepEqual(packedSdkGate(installed,source,tgz),['scripts/test-packed-sdk.mjs','--tgz',tgz,
+   '--version',source.version,'--sha256',source.sha256,'--require-viewer','--strict-world'])
+ assert.throws(()=>packedSdkGate({...installed,version:'0.9.0'},source,tgz))
+ assert.throws(()=>packedSdkGate({...installed,name:'other'},source,tgz))
 })

@@ -1,6 +1,6 @@
 {
   "name": "@jcs130/dsh-minecraft-agent",
-  "version": "0.3.0-rc.40",
+  "version": "0.3.0-rc.41",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jcs130/dsh-minecraft-agent.git"
@@ -173,7 +173,8 @@
     "docs/release-rc26.md",
     "docs/release-rc27.md",
     "docs/release-rc39.md",
-    "docs/release-rc40.md"
+    "docs/release-rc40.md",
+    "docs/release-rc41.md"
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
