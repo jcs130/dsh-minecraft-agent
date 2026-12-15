@@ -301,3 +301,47 @@ actual('a busy walk can avoid a no-op rest only while owned and explicitly in fl
     const f=travelling(); mutate(f.frame);assert.equal(f.host.ownedWalk(f.frame),undefined);
   }
 });
+
+
+actual('low-health travel counts real SDK movement during a turn without sleeping through a risk',async()=>{
+  function start() {
+    const f=travelling(), d=f.frame.facts.decisionStability;
+    d.health=13.35;
+    d.route.risks=['visible-hostile-species-not-attack-intent'];
+    f.frame.facts.decision.state.danger.hostileCount=1;
+    const first=f.host.travelReading(f.frame,true);
+    assert.ok(first);
+    assert.equal(f.host.ownedWalk(f.frame),undefined);
+    assert.equal(f.host.travelReading(f.frame),undefined);
+    const facts=f.frame.facts;
+    facts.liveQueue.observedAt=facts.performanceActivity.observedAt=
+      facts.decision.sampledAtMs=d.sampledAtMs=f.frame.nowMs+=1500;
+    facts.liveQueue.running.pos.x=12;
+    return {...f,first};
+  }
+  const {host,frame,first}=start();
+  assert.equal(host.movingRound(first,frame),true);
+  assert.equal(host.capabilities().movingRounds,1);
+  assert.equal(host.stats().advanced,0);
+  assert.equal(host.idleBlocked(frame),true);
+  await host.waitForTravel({read:()=>frame,delay:()=>assert.fail('no wait on risk')});
+  for(const change of [
+    f=>f.facts.liveQueue.running.pos.x=0,
+    f=>f.facts.liveQueue.running.pos.x=-4,
+    f=>f.facts.liveQueue.running.id++,
+    f=>f.facts.liveQueue.observedAt-=1500,
+    f=>f.facts.liveQueue.running.travel.destination[0]=81,
+    f=>f.facts.world.key='other',
+    f=>f.goal.revision++, f=>f.execution.generation++,
+    f=>f.goal.activation='disarmed',f=>f.ready=false,
+    f=>f.facts.decisionStability.health=12,
+    f=>f.facts.decisionStability.route.fighting=true,
+    f=>f.facts.decisionStability.route.risks=['imminent'],
+    f=>f.facts.decision.state.danger.water=true,
+    f=>f.execution.pendingCalls++, f=>f.facts.partyOpportunity={phase:'trial'},
+    f=>f.facts.socialRequest={id:1},f=>f.barrier=true,
+  ]){
+    const f=start();change(f.frame);
+    assert.equal(f.host.movingRound(f.first,f.frame),false);
+  }
+});
