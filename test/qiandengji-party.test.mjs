@@ -876,3 +876,112 @@ test('an interruption cannot replay a previously dispatched read after the 45 se
  await h.step()
  assert.deepEqual(h.calls,[selectors.invitation])
 })
+
+function meetingReceipt(distance=128.3){
+ const location={world:{key:world,uuid:'22222222-0000-4000-8000-000000000010'}}
+ const cmd='/mycli locate tp '+mate.name
+ return {...joined,phase:'assembling',location,leader:mate.name,nextCommand:cmd,rendezvousCommand:cmd,
+  rendezvousMana:8,rendezvousCooldownSeconds:20,members:joined.members.map(x=>({...x,location,sameWorld:true,
+    distance:x.uuid===mate.uuid?distance:0,role:x.uuid===mate.uuid?'LEADER':'MEMBER'}))}
+}
+test('departing retires the old roster distance and reply route, including unknown outcomes',async()=>{
+ for(const result of [undefined,{failed:true},{data:{status:'client_submitted',outcomeUnknown:true}},
+   {data:{status:'client_submitted'}}]){
+   const f=fixture()
+   assert(f.status(meetingReceipt(123.2)))
+   const {command,permit}=f.view()
+   f.add(20100)
+   assert.equal(f.view().distance,undefined)
+   assert(await f.port.confirmMeeting(permit,()=>f.me,async({query})=>{
+     const ok=f.read(query,query==='party.status'?meetingReceipt():roster)
+     return {failed:!ok,data:{query,phase:'replied',outcomeUnknown:false,requestId:'query-'+query,reply:{ok}}}
+   }))
+   assert.equal(f.view().distance,128.3)
+   assert(f.reserve(permit,command))
+   assert(f.port.maySend(f.me,command,true))
+   f.port.finish(result)
+   const v=f.view()
+   assert.equal(v.distance,undefined)
+   assert.equal(v.partnerReady,true)
+   assert.equal(v.phase,'check-only')
+   assert.equal(v.afterTravel,true)
+   assert.equal(!!v.submittedAt,result?.data?.status==='client_submitted'&&!result.data.outcomeUnknown)
+   assert(!v.permit&&!v.replyPermit&&!v.travel)
+   assert(!f.reserve(permit,command))
+   f.add(1100)
+   assert(f.status(meetingReceipt(0.34)))
+   assert(f.read('party.roster',roster))
+   assert.equal(f.view().distance,0.34)
+   assert(!f.view().afterTravel&&!f.view().permit)
+ }
+})
+test('a submitted trip can briefly yield to the SDK frame exactly once without another read or order',async()=>{
+ for(const [edit,ticks] of [[()=>{},9],[h=>h.frame.blocked=true,1],[h=>h.d.route.fighting=true,1],
+    [h=>h.frame.goal.revision++,1],[h=>h.d.health=18,1],[h=>h.frame.facts.world.key='other',1],
+    [h=>delete h.frame.facts.partyOpportunity,1],[h=>h.cancel.abort(),1]]){
+   const h=host({writable:true})
+   h.frame.goal.revision=11
+   h.frame.facts.partyOpportunity={phase:'check-only',at:10000,peer:mate.name,partnerReady:true,
+      afterTravel:true,submittedAt:10000}
+   h.cancel=new AbortController()
+   const text=JSON.parse(h.ctx.text())
+   assert.match(text.decision,/距离已失效/)
+   assert(!text.choice&&!text.peerDistance)
+   let n=0
+   const pacing={read:()=>h.frame,delay:async ms=>{h.frame.nowMs+=ms;n++;edit(h)},signal:h.cancel.signal}
+   await h.ctx.waitForView(pacing)
+   await h.ctx.waitForView(pacing)
+   assert.equal(n,ticks,edit.toString())
+   assert.deepEqual(h.calls,[])
+ }
+ for(const now of [undefined,10001,9000]){
+   const h=host({writable:true})
+   h.frame.facts.partyOpportunity={at:10000,partnerReady:true,afterTravel:true,submittedAt:now}
+   await h.ctx.waitForView({read:()=>h.frame,delay:async()=>assert.fail('invalid trip')})
+ }
+})
+
+test('a cached guild lookup cannot consume a newer arena gather or trigger another status request',async()=>{
+ for(const mode of ['fresh','late-projection','no-new-read','late','other-peer','same-id','reused','unknown','uncertain-cache',
+   'after-reset','owner','new-generation','changed-goal','changed-life','old-epoch','interrupted','expired','incomplete']){
+   const lookup=(t,id,extra={})=>({data:{query:selectors.invitation,phase:'replied',requestId:'query-'+id,
+     sentAtMs:t,arguments:[],command:'/mycli guild party status --json',outcomeUnknown:false,
+     generation:'fixture:3:world',reply:{ok:true,data:remote()},...extra}})
+   const h=host({writable:true,onRead:(f,name,calls)=>{
+     if(calls.length===1)return lookup(7100,'cached',{reused:true,outcomeUnknown:mode==='uncertain-cache'})
+     if(calls.length===2){
+       assert.equal(name,selectors.roster)
+       if(mode==='incomplete')return {data:{query:name,phase:'sent',outcomeUnknown:true}}
+       const v=f.facts.partyOpportunity
+       Object.assign(v,{phase:'trial',partnerReady:true,gather:{...v.gather,confirmed:true}})
+     }else assert.equal(name,'trial.status')
+   }})
+   h.d.identity[1]=user.uuid;h.frame.goal.revision=4
+   const v=h.frame.facts.partyOpportunity={phase:'status',at:10000,noticeAt:9900,verifyNotice:'gather',
+     gather:{goal:'arena',leaderName:mate.name,at:9900,confirmed:false}}
+   await h.step()
+   await h.step()
+   assert.deepEqual(h.calls,[selectors.invitation],mode)
+   h.frame.nowMs=h.d.sampledAtMs=v.at=mode==='expired'?20000:14900
+   if(mode==='after-reset')h.ctx.reset()
+   if(mode==='changed-goal')h.frame.goal.revision++
+   if(mode==='changed-life')h.frame.facts.deathLifecycle={phase:'alive',episodeId:'later'}
+   if(mode==='owner')h.d.identity[0]='new'
+   if(mode==='new-generation')h.d.route.generation++
+   if(mode!=='late-projection')Object.assign(v,{phase:'roster',peer:mate.name,verifyNotice:undefined})
+   const current=lookup(mode==='late'?9790:14800,mode==='same-id'?'cached':'model')
+   if(mode==='other-peer')v.peer='OtherLeader'
+   if(mode==='reused')current.data.reused=true
+   if(mode==='unknown')current.data.outcomeUnknown=true
+   if(mode==='old-epoch')current.data.generation='fixture:1:world'
+   if(mode!=='no-new-read')h.ctx.seen(h.frame,'mymc_query',current)
+   if(mode==='late-projection')Object.assign(v,{phase:'roster',peer:mate.name,verifyNotice:undefined})
+   await h.ctx.prepare(h.frame,new AbortController().signal,()=>mode!=='interrupted')
+   await h.step()
+   const expected=['fresh','late-projection'].includes(mode)?[selectors.invitation,selectors.roster,'trial.status']
+     :mode==='incomplete'?[selectors.invitation,selectors.roster]:[selectors.invitation]
+   assert.deepEqual(h.calls,expected,mode)
+   await h.step()
+   assert.deepEqual(h.calls,expected,mode)
+ }
+})
