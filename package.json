@@ -87,6 +87,7 @@
     "lib/plugins/harness-lifecycle.mjs",
     "lib/plugins/harness-goal.mjs",
     "lib/plugins/harness-autonomy.mjs",
+    "lib/plugins/harness-vision.mjs",
     "lib/plugins/harness-reflection.mjs",
     "lib/plugins/harness-improvement.mjs",
     "lib/plugins/harness-method-progress.mjs",

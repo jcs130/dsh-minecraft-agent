@@ -23,10 +23,63 @@ function activityBlocksIdle({ facts, injected, nowMs = Date.now() }) {
   return !!activity && (activity.mode !== 'idle' || !recent(activity.observedAt));
 }
 
+const activityKey = value => typeof value === 'string' && /^[\w.\-:/#]{1,160}$/.test(value);
+const canonicalWork = name => name === 'mymc_do' ? 'mc_do' : name === 'mymc_script' ? 'mc_script' : name;
+const activityWorld = facts => JSON.stringify([facts?.world?.key, facts?.performanceActivity?.scopeId,
+  facts?.decisionStability?.identity, facts?.decisionStability?.route?.generation]);
+
+// A host can attest the current stage, available options and, for an outgoing
+// action, its option ID (null opts out). Only SDK terminal events supply outcomes.
+function activityView(frame, work, port, action) {
+  const { goal, execution, facts, nowMs = Date.now() } = frame;
+  let view;
+  if (port && facts?.world?.key) {
+    try { view = port({ goal, execution, facts, nowMs, action }); }
+    catch { view = { goalOptionId: null }; }
+  }
+  const stage = work?.goal;
+  const scoped = activityKey(view?.stageId);
+  const progress = scoped ? { progress: view.progress, target: view.target }
+    : stage?.total > 0 ? { progress: stage.completed, target: stage.total } : {};
+  const options = [{ id: 'goal', kind: 'resume', available: true },
+    { id: 'facts', kind: 'inspect', available: !!facts }];
+  if (scoped && Array.isArray(view.options)) {
+    for (const o of view.options) {
+      if (!activityKey(o?.id) || ['goal', 'facts'].includes(o.id) ||
+          !['prepare', 'explore', 'cooperate', 'inspect'].includes(o.kind)) continue;
+      options.push(o);
+    }
+  }
+  const optionId = view?.goalOptionId === undefined ? 'goal' : view.goalOptionId;
+  return { goal: { id: scoped ? view.stageId : goal.id + '/' + (stage?.slot ?? 'host'),
+    ...progress, blocked: !!work?.blockedBuild || scoped && view.blocked === true }, options, optionId };
+}
+
+// Keep the original task identity. Physical movement alone never advances a
+// host goal or an RPG stage. An explicitly bound option may have a local effect.
+function activityOutcome(core, receipt, optionId) {
+  const steps = receipt.evidence?.steps;
+  if (!Array.isArray(steps) || !steps.length || steps.some(step => !step ||
+      ['unknown', 'unknown-delivery', 'pending', 'interrupted', 'cancelled'].includes(step.decision?.reason))) return;
+  if (receipt.phase === 'blocked' && steps.some(step => step.outcome === 'fail')) return 'blocked';
+  if (receipt.phase !== 'completed') return;
+  const effect = core.taskEffectProgress?.(steps);
+  if (!effect?.measuredSteps || effect.unknownSteps) return;
+  const observed = effect.workSteps ? effect.workObservation : effect.observation;
+  if (observed === 'unchanged') return 'unchanged';
+  if (observed === 'changed' && optionId !== 'goal') return 'advanced';
+}
+
 /** Translate native DSH lifecycle and SDK evidence into the shared core policies.
  * Keep advice for the next context separate from one-use idle cues. */
 export class CoreGoalAdvice {
-  constructor(core) { this.core = core; }
+  constructor(core, activity) {
+    this.core = core;
+    this.activity = activity;
+    this.counts = { admitted: 0, terminals: 0, blocked: 0, unchanged: 0, advanced: 0, cues: 0, replans: 0 };
+  }
+
+  stats() { return { ...this.counts }; }
 
   // The SDK owns action admission, durable receipts and result lookup.
   // Pause or goal replacement cannot settle an outstanding action in this body run.
@@ -62,18 +115,41 @@ export class CoreGoalAdvice {
     return !!pending;
   }
 
-  scope(goal, execution, ready) {
+  scope(goal, execution, ready, ownedHold) {
     // Rebuilding presentation state must never settle an outstanding write.
-    const key = ready && goal?.phase === 'active' && goal.activation === 'armed' &&
-      execution?.phase === 'started' && JSON.stringify([goal.id, execution.run, execution.generation]);
-    if (!key) { this.state = undefined; return; }
-    const { ActivityPlanner, AutonomyRecoveryPolicy, IdleReadinessWakePolicy } = this.core;
+    const key = ready && goal?.phase === 'active' &&
+      execution?.phase === 'started' && JSON.stringify([goal.id, goal.objective, execution.run, execution.generation]);
+    // A native task can outlive its host's step window. Preserve only the
+    // matching owner's receipts; a hold never grants dispatch or wake rights.
+    if (key && goal.activation === 'disarmed' && ownedHold?.goalId === goal.id &&
+        ownedHold.revision === goal.revision && ['step-window','noop','no-progress'].includes(ownedHold.reason) &&
+        this.state?.key === key) {
+      this.resetIdle(this.state);
+      this.state.correction = undefined;
+      return this.state;
+    }
+    if (!key || goal.activation !== 'armed') { this.state = undefined; return; }
+    const { ActivityPlanner, AutonomyRecoveryPolicy, IdleReadinessWakePolicy, BlockedWorkFeedback } = this.core;
     if (this.state?.key !== key) this.state = {
       key, turn: 0, heldMs: 0, planner: ActivityPlanner && new ActivityPlanner(),
+      feedback: BlockedWorkFeedback && new BlockedWorkFeedback(), owners: new Map(), outcomes: [],
       recovery: AutonomyRecoveryPolicy && new AutonomyRecoveryPolicy(),
       idle: IdleReadinessWakePolicy && new IdleReadinessWakePolicy(),
     };
     return this.state;
+  }
+
+  // Capture ownership before awaiting the bridge. A result that straddles a
+  // pause, a goal change or an actual world change cannot bind to the new goal.
+  capture(frame, name, args) {
+    if (frame.goal?.activation !== 'armed' || canonicalWork(name) !== 'mc_do' || !frame.facts?.world?.key || frame.managedPending) return null;
+    const state = this.scope(frame.goal, frame.execution, frame.ready, frame.ownedHold);
+    if (!state?.planner) return null;
+    const now = frame.nowMs ?? Date.now();
+    const view = activityView(frame, this.core.currentIdleWork?.(frame.facts, now), this.activity, { name, args });
+    if (!view.options.some(o => o.id === view.optionId && o.available === true && o.kind !== 'inspect'
+        && (o.kind !== 'cooperate' || o.partnerReady === true))) return null;
+    return { state, world: activityWorld(frame.facts), stage: view.goal.id, optionId: view.optionId, at: now };
   }
 
   resetIdle(state) {
@@ -83,7 +159,7 @@ export class CoreGoalAdvice {
     state.wake = undefined;
   }
 
-  observe(frame, name, args, result, read) {
+  observe(frame, name, args, result, read, owner) {
     let checkedPending = false;
     if (name.endsWith('_body')) {
       if (args.op === 'act' || args.op === 'result') {
@@ -97,12 +173,18 @@ export class CoreGoalAdvice {
         this.pendingBody = { run: frame.execution?.run, generation: frame.execution?.generation,
           requestId: result.data.requestId, unknown: true };
     }
-    const state = this.scope(frame.goal, frame.execution, frame.ready);
+    const state = this.scope(frame.goal, frame.execution, frame.ready, frame.ownedHold);
     if (!state) return checkedPending;
-    if (this.busy(frame) || this.core.acceptedIdleWork?.(name, args, result)) {
-      this.resetIdle(state);
-    }
+    const accepted = this.core.acceptedIdleWork?.(canonicalWork(name), args, result);
+    if (this.busy(frame) || accepted) this.resetIdle(state);
     const receipt = result.execution;
+    if (accepted && owner?.state === state && owner.world === activityWorld(frame.facts)
+        && receipt?.kind === 'task' && receipt.terminal === false && activityKey(receipt.id) && !state.owners.has(receipt.id)) {
+      const { world, stage, optionId, at } = owner;
+      state.owners.set(receipt.id, { world, stage, optionId, at });
+      if (state.owners.size > 64) state.owners.delete(state.owners.keys().next().value);
+      this.counts.admitted++;
+    }
     if (name.endsWith('_body') && receipt?.kind === 'task') {
       state.activity = undefined;
       state.correction = undefined;
@@ -127,17 +209,83 @@ export class CoreGoalAdvice {
   idleBlocked(frame) { return this.busy(frame) || activityBlocksIdle(frame); }
 
   invalidateIdle(frame) {
-    const state = this.scope(frame.goal, frame.execution, frame.ready);
+    const state = this.scope(frame.goal, frame.execution, frame.ready, frame.ownedHold);
     if (state) this.resetIdle(state);
+  }
+
+  plan(state, frame, work, events, busy, nowMs) {
+    if (!state.planner) return;
+    const world = activityWorld(frame.facts);
+    const view = activityView(frame, work, this.activity);
+    const scope = JSON.stringify([world, view.goal.id]);
+    if (state.planWorld !== undefined && state.planWorld !== world) {
+      for (const [id, owner] of state.owners) if (owner?.world !== world) state.owners.delete(id);
+      state.outcomes.length = 0;
+      state.blockedWork = state.planScope = undefined;
+    }
+    state.planWorld = world;
+    // A busy body may temporarily omit its idle goal. Keep its original
+    // attribution until the next fresh idle observation in the same world.
+    if (!busy && state.planScope !== scope) {
+      for (const [id, owner] of state.owners) {
+        if (owner && owner.stage !== view.goal.id) state.owners.set(id, null);
+      }
+      state.planner = new this.core.ActivityPlanner();
+      state.planScope = scope;
+      state.blockedWork = undefined;
+      state.feedback?.reset();
+    }
+    for (const event of events) {
+      const r = event.execution;
+      if (!frame.execution.run || event.run !== frame.execution.run || !['minecraft.task', 'mymc.task'].includes(event.type)
+          || event.contextDelivery === 'archive-only' || event.meta?.priorMap || event.meta?.workerOwnedExecution
+          || r?.kind !== 'task' || r.terminal !== true) continue;
+      const owner = state.owners.get(r.id);
+      if (!owner || owner.world !== world) continue;
+      const at = Date.parse(event.ts);
+      if (!Number.isSafeInteger(at) || at < owner.at || at > nowMs) continue;
+      state.owners.set(r.id, null); // suppress duplicate admissions and terminals
+      if (nowMs - at > 30_000 || !['blocked','partial','completed'].includes(r.phase)) continue;
+      this.counts.terminals++;
+      state.outcomes.push({ scope: JSON.stringify([world, owner.stage]), at, receipt: r, optionId: owner.optionId });
+      if (state.outcomes.length > 64) state.outcomes.shift();
+    }
+    const input = { nowMs, ready: frame.ready, busy, goal: view.goal, options: view.options,
+      unknownRequestId: this.pendingBody?.unknown && this.pendingBody.run === frame.execution.run
+        ? this.pendingBody.requestId : undefined };
+    if (!busy) {
+      for (const { scope: bound, at, receipt, optionId } of state.outcomes.splice(0)) {
+        if (scope !== bound || nowMs - at > 30_000 || nowMs < at) continue;
+        const cue = state.feedback?.sample(scope, receipt, at, nowMs);
+        if (cue) { state.blockedWork = { at, cue }; this.counts.cues++; }
+        else if (this.core.idleTaskEffect?.({ execution: receipt })) state.blockedWork = undefined;
+        const outcome = activityOutcome(this.core, receipt, optionId);
+        if (!outcome) continue;
+        const evidence = { id: receipt.id, optionId, outcome };
+        this.counts[outcome]++;
+        const advice = state.planner.plan({ ...input, evidence });
+        if (advice.reason === 'refresh_evidence_scope') {
+          state.planner = new this.core.ActivityPlanner();
+          state.planner.plan({ ...input, evidence });
+        }
+      }
+    }
+    const next = state.planner.plan(input);
+    if (next.stage === 'replan' && state.activity?.stage !== 'replan') this.counts.replans++;
+    state.activity = next;
   }
 
   sample(frame, { endTurn = false, events = [] } = {}) {
     const { goal, execution, ready, facts, nowMs = Date.now() } = frame;
-    const state = this.scope(goal, execution, ready);
+    const state = this.scope(goal, execution, ready, frame.ownedHold);
     for (const event of events) {
       if (event.execution?.terminal && (!event.run || event.run === execution?.run)) this.trackBody(execution, event.execution);
     }
     if (!state) return;
+    if (goal.activation !== 'armed') {
+      this.plan(state, frame, undefined, events, true, nowMs);
+      return;
+    }
     const busy = this.idleBlocked(frame);
     const scope = facts?.performanceActivity?.scopeId;
     if (state.activityScope !== undefined && state.activityScope !== scope) this.resetIdle(state);
@@ -158,15 +306,7 @@ export class CoreGoalAdvice {
     state.atBoundary = endTurn;
     const work = this.core.currentIdleWork?.(facts, nowMs);
     const stage = work?.goal;
-    const progress = stage && stage.total > 0 ? { progress: stage.completed, target: stage.total } : {};
-    state.activity = state.planner?.plan({
-      nowMs, ready, busy, unknownRequestId: this.pendingBody?.unknown && this.pendingBody.run === execution.run
-        ? this.pendingBody.requestId : undefined,
-      goal: { id: goal.id + '/' + (stage?.slot ?? 'host'), ...progress, blocked: !!work?.blockedBuild },
-      // Only the already armed goal and inspection of host-held facts are authorized.
-      options: [{ id: 'goal', kind: 'resume', available: true },
-        { id: 'facts', kind: 'inspect', available: !!facts }],
-    });
+    this.plan(state, frame, work, events, busy, nowMs);
     if (endTurn) {
       const advanced = stage && state.lastStage?.slot === stage.slot && stage.completed > state.lastStage.completed;
       const signal = busy ? { kind: 'busy' } : advanced
@@ -179,7 +319,7 @@ export class CoreGoalAdvice {
   }
 
   takeIdleCue(frame) {
-    const state = this.scope(frame.goal, frame.execution, frame.ready);
+    const state = this.scope(frame.goal, frame.execution, frame.ready, frame.ownedHold);
     const wake = state?.wake;
     if (!wake || state.atBoundary) return;
     if (this.idleBlocked(frame) || state.activityScope !== frame.facts?.performanceActivity?.scopeId ||
@@ -192,10 +332,14 @@ export class CoreGoalAdvice {
     return wake.cue;
   }
 
-  snapshot({ goal, execution, ready }) {
-    const state = this.scope(goal, execution, ready);
+  snapshot(frame) {
+    const { goal, execution, ready, nowMs = Date.now() } = frame;
+    const state = this.scope(goal, execution, ready, frame.ownedHold);
     const pending = this.pendingBody?.run === execution?.run ? this.pendingBody : undefined;
-    if (state) return { activity: state.activity, recovery: state.correction ?? undefined,
+    if (state && goal.activation === 'armed') return { activity: state.planWorld === activityWorld(frame.facts) ? state.activity : undefined,
+      recovery: state.correction ?? undefined,
+      ...(state.blockedWork && nowMs - state.blockedWork.at <= 30_000 && !this.idleBlocked(frame)
+        && state.planWorld === activityWorld(frame.facts) ? { blockedWork: state.blockedWork.cue } : {}),
       originalRequestId: pending?.generation === execution.generation ? pending?.requestId : undefined,
       ...(pending && pending.generation !== execution.generation ? { priorBodyRequestId: pending.requestId } : {}),
       idleCue: state.cue };
