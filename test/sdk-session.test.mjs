@@ -431,3 +431,63 @@ actual('the packed SDK sees a newly offered option before the next poll and reti
   assert.equal(host.snapshot(frame).activity.reason,'occupied');
   assert.deepEqual(host.stats(),before);
 });
+
+async function guardedPacing({initial,after,interrupt,sources,step=1,abort=false}={}){
+  const {host,frame}=series();
+  const source={kind:'goal',goalId:frame.goal.id,revision:frame.goal.revision,round:22};
+  frame.goal.roundsStarted=source.round;
+  const f=frame.facts,d=f.decisionStability;
+  f.performanceActivity.mode='busy';
+  Object.assign(d,{identity:['realm','self'],health:18,food:16});
+  Object.assign(d.route,{fighting:true,waiting:[],task:null,windowOpen:false,cursorOccupied:false});
+  f.decision={sampledAtMs:frame.nowMs,state:{health:18,food:16,connection:{ready:true},
+    action:{task:null,queued:0,fighting:true}}};
+  const clock=new AbortController();
+  const payload={step,messages:(sources??[source]).map(source=>({role:'user',source}))};
+  initial?.(frame);
+  let ticks=0;
+  await host.waitForNativeControl({payload,signal:clock.signal,now:()=>frame.nowMs,
+    read:()=>ticks&&interrupt?undefined:frame,delay:async ms=>{
+      ticks++;
+      assert.equal(ms,250);
+      frame.nowMs+=ms;
+      f.performanceActivity.observedAt=f.liveQueue.observedAt=d.sampledAtMs=f.decision.sampledAtMs=frame.nowMs;
+      if(abort)clock.abort();
+      after?.(frame,ticks);
+    }});
+  return {stats:host.sessionStats,ticks,frame};
+}
+
+test('only the fresh goal-only first step can briefly yield to confirmed native control',async()=>{
+  const full=await guardedPacing();
+  assert.equal(full.ticks,24);
+  assert.equal(full.stats.nativeControlMs,6000);
+  assert.equal(full.stats.nativeControlWaits,1);
+  assert.equal(full.frame.goal.roundsStarted,22);
+  assert.equal(full.frame.goal.activation,'armed');
+  for(const opt of [{abort:true},{interrupt:true},{after:f=>f.facts.decisionStability.route.fighting=false},
+    {after:f=>f.facts.socialRequest={}},{after:f=>f.facts.partyOpportunity={}},
+    {after:f=>f.facts.decision.state.health=f.facts.decisionStability.health=14},
+    {after:f=>f.facts.world.key='server:other'},{after:f=>f.goal.revision++},
+    {after:f=>f.execution.run='other'},{after:f=>f.ready=false},{after:f=>f.barrier=true},
+    {after:f=>f.goal.activation='disarmed'},{after:f=>f.facts.liveQueue.waiting.push({})}]){
+    const r=await guardedPacing(opt);
+    assert.equal(r.ticks,1);assert.equal(r.stats.nativeControlMs,250);
+  }
+});
+test('operator messages, stale views, pending results and ordinary busy flags never wait for native control',async()=>{
+  const src={kind:'goal',goalId:'g',revision:1,round:22};
+  for(const opt of [{sources:[src,{kind:'mc-harness'}]},{sources:[{kind:'mc-autonomy'}]},
+    {sources:[{...src,round:21}]},{sources:[{...src,goalId:'another'}]},{step:2},
+    {initial:f=>f.execution.activeCount++},{initial:f=>f.execution.pendingCalls++},
+    {initial:f=>f.facts.decisionStability.guards={nativePending:true}},
+    {initial:f=>f.facts.decision.state.action.fighting=false},{initial:f=>f.injected=true},
+    {initial:f=>f.facts.liveQueue.observedAt-=4500},{initial:f=>f.facts.decisionStability.route.fighting=false},
+    {initial:f=>f.facts.world.key='*'},{initial:f=>f.facts.performanceActivity.inventoryRecovery={}},
+    {initial:f=>f.facts.decisionStability.identity=['realm']},{initial:f=>delete f.execution.generation},
+    {sources:[{...src,round:22.5}],initial:f=>f.goal.roundsStarted=22.5},
+    {initial:f=>delete f.facts.decisionStability.food},{initial:f=>f.facts.decisionStability.route.windowOpen=true}]){
+    const r=await guardedPacing(opt);
+    assert.equal(r.ticks,0);assert.equal(r.stats.nativeControlWaits,0);
+  }
+});

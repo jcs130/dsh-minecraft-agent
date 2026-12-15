@@ -67,7 +67,7 @@ export function partyContext({tools,current,eligible,read,actionSupport,selector
   const writes=actionSupport&&tool('mymc_command')
   const pending=inviteCheck()
   const stats={mode:writes?'guarded':'read-only',reads:0,replies:0,unresolved:0}
-  let inflight, voluntary
+  let inflight, voluntary, settled
   function sample(frame) {
     const context=journalScope(frame), now=frame?.nowMs??Date.now()
     if(!context||!eligible(frame))return
@@ -77,7 +77,7 @@ export function partyContext({tools,current,eligible,read,actionSupport,selector
        d.position?.length!==3||!d.position.every(Number.isFinite))return
     const party=Number.isSafeInteger(v?.at)&&now>=v.at&&now-v.at<=3500?v:undefined
     if(v&&!party)return
-    return {context,now,health:d.health,food:d.food,attention:'idle',route:d.route,f:{position:d.position},party}
+    return {context,owner:actionScope(frame),now,health:d.health,food:d.food,attention:'idle',route:d.route,f:{position:d.position},party}
   }
   return {
     stats,
@@ -106,11 +106,35 @@ export function partyContext({tools,current,eligible,read,actionSupport,selector
       const v=frame.facts.partyOpportunity, owner=actionScope(frame), d=value.data
       const scene=frame.facts.decisionStability, now=frame.nowMs??Date.now()
       if(!owner||inflight||pending.pending||name!=='mymc_query'||v?.gather?.goal!=='arena'||
-         v.phase!=='roster'||partyNoticeAt(v,now)!==v.noticeAt||!Number.isSafeInteger(v.noticeAt)||
+         !['roster','status'].includes(v.phase)||partyNoticeAt(v,now)!==v.noticeAt||!Number.isSafeInteger(v.noticeAt)||
          !Number.isSafeInteger(d.sentAtMs)||d.sentAtMs<v.noticeAt||d.sentAtMs>now||now-d.sentAtMs>=10000||
          typeof d.generation!=='string'||d.generation.split(':')[1]!==String(scene.route.generation)||
          !verifiedGatherStatus(value,scene.identity[1],v.gather.leaderName))return
-      voluntary={owner,notice:v.noticeAt,leader:v.gather.leaderName,at:d.sentAtMs}
+      voluntary={owner,notice:v.noticeAt,leader:v.gather.leaderName,at:d.sentAtMs,requestId:d.requestId}
+    },
+    // The engine can return a command receipt before the first position and
+    // entity update. Yield this step once to the existing SDK stream. Never
+    // query, claim arrival or send anything from this wait.
+    async waitForView({read:frame,delay,signal}) {
+      if(!writes||signal?.aborted||inflight||pending.pending)return
+      const first=frame(), start=sample(first), at=start?.party?.submittedAt
+      if(!start?.party?.afterTravel||!Number.isSafeInteger(at)||at<=0||
+         start.now<at||start.now-at>=900||!start.party.partnerReady)return
+      const revision=first.goal.revision, peer=start.party.peer
+      if(at===settled)return
+      settled=at
+      stats.viewWaits=(stats.viewWaits??0)+1
+      let v=start
+      for(let i=0;i<9&&v.now-at<900;i++){
+        await delay(Math.min(100,900-(v.now-at)),signal)
+        if(signal?.aborted)return
+        const live=frame()
+        if(!live||live.goal?.revision!==revision)return
+        v=sample(live)
+        if(!v||v.context!==start.context||v.now<start.now||!v.party?.afterTravel||
+          v.party.submittedAt!==at||v.party.peer!==peer||!v.party.partnerReady||
+          v.health!==start.health||v.food!==start.food)return
+      }
     },
     async prepare(frame,signal,uninterrupted=()=>true) {
       const previous=voluntary
@@ -119,7 +143,7 @@ export function partyContext({tools,current,eligible,read,actionSupport,selector
       const start=sample(frame)
       if(!start){pending.reset();return false}
       if(previous&&previous.owner===actionScope(frame)&&previous.notice===start.party?.noticeAt)
-        pending.afterStatus(start,previous.at,previous.leader)
+        pending.afterStatus(start,previous.at,previous.leader,previous.requestId)
       if(!pending.pending&&!pending.observe(start)&&!pending.resume(start))return false
       const revision=frame.goal.revision
       const live=()=>{
@@ -160,6 +184,7 @@ export function partyContext({tools,current,eligible,read,actionSupport,selector
       const result={phase:v.phase,peer:v.peer,onlineRoster:v.partnerReady===true}
       if(v.gather)result.gather={goal:v.gather.goal??'here',confirmed:v.gather.confirmed===true}
       if(v.phase==='status'||v.phase==='check-only')result.read={query:'party.status'}
+      if(v.afterTravel)result.decision='刚尝试了队伍行程。出发前距离已失效。按当前同世界所见与本人新回执判断是否会合，不能重发或声称已入场。'
       if(v.phase==='plan')result.read={query:'party.plan',arguments:v.names}
       if(v.phase==='roster')result.read={query:'party.roster'}
       if(v.phase==='trial')result.read={query:'trial.status'}

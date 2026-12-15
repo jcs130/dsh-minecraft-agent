@@ -62,6 +62,7 @@ function trialRoute(r){
     route[insufficient?'entrance':'landing']=[...where]
  return route
 }
+export {state as verifiedPartyState}
 function state(r,me){
  if(!obj(r)||r.available!==true||r.type!=='party'||r.queryOnly!==true||r.sessionOnly!==true||r.inviteStateKnown!==true||
   !uuid(r.selfUuid)||me&&r.selfUuid!==me.uuid||typeof r.inParty!=='boolean'||!Array.isArray(r.members)||r.memberCount!==r.members.length||
@@ -247,6 +248,7 @@ export class PartySession{
    if(r.location?.world?.key&&r.location.world.key!==me.world||me.worldUuid&&r.location?.world?.uuid&&me.worldUuid!==r.location.world.uuid)return false
    if(id==='party.status'){
       s.status=r;s.at=q.at;s.roster=s.trial=s.offer=null;s.coop=new Cooperation()
+      s.departure=null
       if(!r.inParty){
         s.start=s.preparation=null
         // Only a previously confirmed membership can be retired here.
@@ -419,6 +421,10 @@ export class PartySession{
    // authenticated gather from that same leader to request the missing
    // personal read. Never let the pending join activate another command.
    if(s.mismatch)return {...base,phase:'check-only'}
+   // The preflight roster proves membership, not a distance after travel.
+   // Only a new personal read can refresh its geometry, even after a timeout.
+   if(roster&&s.departure&&!trial)return {...base,phase:'check-only',afterTravel:true,
+     ...(s.departure.submitted && fresh(s.departure.at,now,2500)?{submittedAt:s.departure.at}:{})}
    if(s.joinIntent&&!s.matched){
      if(!this.pending&&!s.status&&base.gather&&g.uuid===s.joinIntent.peer&&
         fresh(s.hint,now,60000)&&s.checkedNoticeAt!==s.hint)
@@ -437,7 +443,8 @@ export class PartySession{
      return {...base,phase:'recheck',command:ACCEPT,permit:o.token}
    if(joined&&(!base.gather||base.gather.confirmed)&&this.dir&&isMeeting(o?.command)&&fresh(o.at,now,45000)&&o.command===meeting(s,me)&&
       !existsSync(this.marker(me,s,o)))
-     return {...base,phase:'meet-team',command:o.command,permit:o.token,distance:s.peer.distance}
+     return {...base,phase:'meet-team',command:o.command,permit:o.token,
+        ...(fresh(s.at,now,15000)?{distance:s.peer.distance}:{})}
    // Keep an invitation to *recheck* visible to a slow local model. The
    // old trial projection never authorizes travel. Only a still-current
    // gather from this leader can carry the decision to a new three-read check.
@@ -639,6 +646,15 @@ export class PartySession{
    }
    if(p.command===ACCEPT&&p.state.joinIntent&&!result?.failed&&!result?.data?.outcomeUnknown&&
       result?.data?.status==='client_submitted')p.state.joinIntent.sentAt=this.clock()
+   if((isMeeting(p.command)||p.command===TRAVEL)&&p.state.offer===p.offer){
+     const s=p.state
+     // Keep the original receipt intact. A late preflight location must not
+     // enable a remote reply, another trip, or a false claim of co-presence.
+     s.peer={...s.peer,distance:undefined,sameWorld:undefined}
+     s.rosterWorld=s.trial=s.request=null
+     s.departure={at:this.clock(),submitted:!result?.failed&&!result?.data?.outcomeUnknown&&
+       result?.data?.status==='client_submitted'}
+   }
    p.state.offer=null
    this.pending=null
  }

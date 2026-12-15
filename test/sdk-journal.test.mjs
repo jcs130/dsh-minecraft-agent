@@ -146,3 +146,190 @@ test('no journal carry after a different run, death, goal, world, timeout, unkno
     assert.equal(resume.hint(frame),undefined);
   }
 });
+
+function storyFrame(){
+ const {frame,resume,calls}=setup()
+ const id='33739161-a13c-4471-a079-944e34e26c81', command='/mycli world story start city_oath'
+ frame.facts.decisionStability.identity[1]=id
+ frame.facts.decision={state:{rpgProgress:[],taskCounts:{accepted:0}}}
+ const counts={accepted:0,in_progress:0,blocked:0,paused:0,ready_to_turn_in:0,ready_to_claim:0,
+    reward_uncertain:0,sourcesPending:0}
+ const node={kind:'chapter',enrolled:false,tracking:false,parentId:'mainline'}
+ const tree={id:'mainline',sourceSystem:'story',state:'available',enrolled:false,tracking:true,
+   target:3,progress:1,nextCommand:command,nodes:[
+   {...node,id:'early',sourceId:'early',requires:[],state:'complete'},
+   {...node,id:'city_oath',sourceId:'city_oath',title:'do not copy this message',requires:['early'],
+    state:'available',detailsCommand:'/mycli world story info city_oath',nextCommand:command},
+   {...node,id:'later',sourceId:'later',requires:['city_oath'],state:'locked'}]}
+ const q={schemaVersion:1,type:'journal',readOnly:true,filter:'story',scope:'self',subjectUuid:id,
+    page:1,pages:1,total:3,counts,items:[],storageUncertain:false,observedAt:9890,tree}
+ const data={requestId:'query-staged',phase:'replied',query:'journal',arguments:['story'],
+    command:definitions.find(x=>x.id==='journal').command(['story']),generation:'body:3',
+    sentAtMs:9900,outcomeUnknown:false,reply:{ok:true,data:q}}
+ return {data,q,frame,tree,resume,calls,see:()=>resume.seen(frame,'mymc_query',{data})}
+}
+test('a personal story tree offers a read-only next chapter without synthesizing acceptance or a command',()=>{
+ const x=storyFrame()
+ x.see()
+ const view=x.resume.available(x.frame)
+ assert.equal(view.chapter,'city_oath')
+ assert.equal(view.accepted,false)
+ assert.equal(view.sourceRequestId,'query-staged')
+ assert.doesNotMatch(JSON.stringify(view),/do not copy|mycli/)
+ assert.equal(x.resume.hint(x.frame),undefined)
+ assert.deepEqual(x.calls,[])
+ x.data.outcomeUnknown=true
+ x.see()
+ assert.equal(x.resume.available(x.frame),undefined)
+})
+test('reject uncertain, cross-owner, conflicting or out-of-date chapter evidence',()=>{
+ for(const change of [x=>x.data.generation='body:4',x=>x.data.reply.dataTruncated=true,x=>x.data.phase='sent',
+    x=>x.data.reused=true,x=>x.data.arguments=['mine'],x=>x.data.command+=' extra',x=>x.q.subjectUuid='someone',
+    x=>x.q.counts.accepted=1,x=>x.q.counts.sourcesPending=1,x=>x.q.storageUncertain=true,x=>x.q.items.push({}),
+    x=>x.tree.nodes[1].requires=['later'],x=>x.tree.nodes[2].state='available',x=>x.tree.nodes[1].price=3,
+    x=>x.tree.nodes[1].enrolled=true,x=>x.tree.nodes[1].id='later',x=>x.tree.nextCommand+=' extra',
+    x=>x.tree.nodes[1].nextCommand+=' extra',x=>x.tree.nodes[1].tracking=true,x=>x.q.total=12]){
+   const x=storyFrame();change(x);x.see()
+   assert.equal(x.resume.available(x.frame),undefined,change.toString())
+ }
+ for(const edit of [f=>f.facts.world.key='new',f=>f.execution.run='away',f=>f.goal.revision=4,
+   f=>f.facts.decision.state.rpgProgress.push({kind:'main',phase:'active'}),f=>f.ready=false,
+   f=>{f.nowMs+=45000;f.facts.decisionStability.sampledAtMs=f.nowMs}]){
+   const x=storyFrame();x.see();edit(x.frame)
+   assert.equal(x.resume.available(x.frame),undefined)
+ }
+})
+
+import {currentTrialView,partyNeedsAttention} from '../src/qiandengji-access.mjs'
+test('read current trial from SDK evidence only, without authorizing automatic actions or assuming a win',()=>{
+ const facts={world:{key:'test:one'},decision:{state:{currentTrial:{worldKey:'test:one',
+   source:'MC_TRIAL_STATE',status:'observed',fresh:true,requiresStatusRead:false,query:'trial.status',
+   participant:true,active:true,observedAtMs:20000,floor:3,revision:12,run:'own-test',
+   remainingMobs:0,floorCleared:true,party:{presentPlayers:2,presentCompanions:1},
+   guidance:{source:'server',automaticExecution:false,reason:'wait_next_floor',nextCommand:'do not execute'}},
+   rpgProgress:[{kind:'trial',floor:3,runId:'own-test',observedAt:20000,verified:false}]}}}
+ const v=currentTrialView(facts,20000)
+ assert(v.intermission&&v.participant)
+ assert.equal(v.players,2)
+ assert.doesNotMatch(JSON.stringify(v),/do not execute|own-test/)
+ for(const change of [{participant:false},{active:false},{fresh:false},{requiresStatusRead:true},
+   {worldKey:'elsewhere'},{revision:0},{run:'different'},{floor:4},{observedAtMs:20201}]){
+   const f=structuredClone(facts)
+   Object.assign(f.decision.state.currentTrial,change)
+   assert.equal(currentTrialView(f,20000),undefined)
+ }
+ assert.equal(currentTrialView(facts,80001),undefined)
+ facts.decision.state.currentTrial.remainingMobs=1
+ assert.equal(currentTrialView(facts,20000).intermission,false)
+ facts.decision.state.rpgProgress[0].verified=true
+ assert.equal(currentTrialView(facts,20000),undefined)
+})
+test('a passive roster alone does not hide journal or memory, pending party actions retain priority',()=>{
+ const now=125000
+ const base={phase:'trial',at:now,partnerReady:true}
+ assert.equal(partyNeedsAttention(base,now),false)
+ assert.equal(partyNeedsAttention({...base,phase:'status',noticeAt:1000},now),false)
+ for(const change of [{noticeAt:now},{at:now-4000},{gather:{}},{verifyNotice:true},{afterTravel:true},
+   {phase:'participating'},{permit:'p'},{replyPermit:'r'},{phase:'check-only'},{partnerReady:false},
+   {phase:'approach'},{travel:{}},{preparation:{}}])assert(partyNeedsAttention({...base,...change},now))
+})
+
+function pairedStage(edit=()=>{},kind='combat_role',next='/mycli profession list') {
+  const x=withStage();
+  x.set('mine',(d,f)=>{
+    const q=d.reply.data, main=q.items[0], s=f.facts.decision.state, r=s.rpgProgress[0];
+    Object.assign(q,{schemaVersion:1,page:1,total:2});
+    Object.assign(q.counts,{accepted:2,in_progress:2});
+    Object.assign(main,{itemId:'story:story_1',taskKey:'story:story_1',state:'active',phase:'active',
+      journalState:'in_progress',reason:'observed',nextCommand:next,
+      stages:[{current:true,id:main.stage,done:false,kind,nextCommand:next}]});
+    r.next=next;
+    const runId='abcdef01-1111-2222-3333-444444444444';
+    q.items.unshift({sourceSystem:'contract',sourceId:'survey',itemId:'contract:survey',
+      taskKey:'contract:survey:'+runId,runId,phase:'active',state:'active',reason:'observed',
+      journalState:'in_progress',stage:1,progress:0,target:16,readOnly:true,nextCommand:'/mycli guild status'});
+    s.rpgProgress.push({kind:'contract',id:'survey',runId,phase:'active',journalState:'in_progress',
+      stage:1,progress:0,target:16,next:'/mycli guild status',observedAt:q.observedAt});
+    edit(q,s,d);
+  });
+  return x;
+}
+test('a complete personal journal retains one main stage beside a verified SDK contract in either order',()=>{
+  for(const [kind,next,query] of [
+    ['combat_role','/mycli profession list','profession.status'],
+    ['combat_ready','/mycli skills list','skills.status'],
+    ['contract','/mycli tasks info starter','journal'],
+    ['trial_floor','/mycli goto arena','trial.status'],
+  ]){
+    const {frame,resume,calls,set}=pairedStage(q=>q.items.reverse(),kind,next);
+    const p=resume.current(frame);
+    assert.equal(p?.query,query);
+    assert.equal(p?.activeTasks,2);
+    assert.equal(p?.sourceRequestId,'query-mine');
+    assert.equal(JSON.stringify(p).includes('/mycli'),false);
+    assert.equal(resume.hint(frame),undefined);
+    assert.equal(calls.length,0);
+    set('available');
+    assert.equal(resume.current(frame),undefined);
+    assert.equal(resume.hint(frame)?.historical,true);
+  }
+});
+test('parallel journal advice rejects partial, stale, mismatched or unrelated evidence',()=>{
+  for(const edit of [
+    q=>q.items.pop(),q=>q.items[0].subjectUuid='foreign',q=>q.items[0].worldKey='different',
+    q=>q.items[0].issuer='someone',q=>q.items[0].runId='forged',q=>q.counts.blocked=1,
+    q=>q.items[1].stages[0].done=true,q=>q.items[1].stages[0].nextCommand='/mycli profession choose abc',
+    q=>q.items[1].stages.push({...q.items[1].stages[0]}),q=>q.items[1].stages[0].kind='constructor',
+    (_,s)=>s.rpgProgress[1].progress=5,(_,s)=>s.rpgProgress[1].observedAt--,
+    (_,s)=>s.rpgProgress[1].verified=true,(_,s)=>s.rpgProgress[0].next='unexpected',
+    (_,s)=>s.rpgProgress[0].worldKey='other',(_,s,d)=>d.reused=true,(_,s,d)=>d.partialReply=true,
+  ]){
+    const {resume,frame}=pairedStage(edit);
+    assert.equal(resume.current(frame),undefined,edit.toString());
+  }
+  for(const change of [f=>f.facts.decision.state.rpgProgress[0].currentStage='later',
+    f=>f.facts.world.key='changed',f=>f.goal.activation='paused',f=>f.facts.decision.state.taskCounts.in_progress--,
+    f=>f.facts.decisionStability.route.generation++,f=>f.nowMs+=120000]){
+    const {resume,frame}=pairedStage();
+    change(frame);
+    assert.equal(resume.current(frame),undefined);
+  }
+});
+
+test('a guild status stage separates the required contract from the real active run without suggesting a write',()=>{
+  function guild(edit=()=>{}){
+    return pairedStage((q,s,d)=>{
+      q.items[1].stages[0].contractId='starter_equipment';
+      edit(q,s,d);
+    },'contract','/mycli guild status');
+  }
+  const {resume,frame,calls}=guild();
+  const hint=resume.current(frame);
+  assert.equal(hint?.requiredContract,'starter_equipment');
+  assert.deepEqual(hint?.activeContract,{id:'survey',progress:0,target:16});
+  assert.equal(hint?.query,'journal');
+  assert.equal(/\/mycli|abandon|claim|runId/.test(JSON.stringify(hint)),false);
+  assert.deepEqual(calls,[]);
+  for(const edit of [
+    q=>delete q.items[1].stages[0].contractId,q=>q.items[1].stages[0].contractId='visit town',
+    q=>q.items[1].stages[0].contractId='x'.repeat(65),
+    (q,s)=>{q.items[0].target=s.rpgProgress[1].target=0;},
+    (q,s)=>{q.items[0].progress=s.rpgProgress[1].progress=-1;},
+    (q,s)=>{q.items[0].progress=s.rpgProgress[1].progress=16;},
+  ]){
+    const x=guild(edit);
+    assert.equal(x.resume.current(x.frame),undefined,edit.toString());
+  }
+  for(const mutate of [
+    rs=>rs.pop(),rs=>rs[1].runId='other',rs=>rs[1].verified=true,rs=>rs[1].progress++,
+    rs=>rs[1].next='changed',rs=>rs[1].expiresAt=1,rs=>rs[1].observedAt++,rs=>rs[1].blockedBy='server',
+    rs=>rs[1].worldKey='other',rs=>rs[1].id='another',
+  ]){
+    const x=guild();
+    mutate(x.frame.facts.decision.state.rpgProgress);
+    assert.equal(x.resume.current(x.frame),undefined,mutate.toString());
+  }
+  const same=guild(q=>q.items[1].stages[0].contractId='survey');
+  assert.equal(same.resume.current(same.frame)?.requiredContract,'survey');
+  assert.notEqual(same.resume.current(same.frame)?.guidance,hint?.guidance);
+});

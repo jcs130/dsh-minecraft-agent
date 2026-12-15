@@ -178,7 +178,7 @@ export class CoreGoalAdvice {
     this.Recovery = autonomy?.AutonomyRecoveryPolicy ?? core.AutonomyRecoveryPolicy;
     this.Idle = autonomy?.IdleReadinessWakePolicy ?? core.IdleReadinessWakePolicy;
     this.poll = autonomy?.createTurnPoll?.(data => createHash('sha256').update(data).digest('hex'));
-    this.sessionStats = { nativeWaits: 0, admittedAdvice: 0, inspections: 0, routeReviews: 0, changes: 0, travelChecks: 0, travelFrames: 0, travelStarts: 0, travelTransitions: 0, matchedTrips: 0, travelYields: 0, travelMs: 0, movingRounds: 0, recoveryResumes: 0, noticeResumes: 0 };
+    this.sessionStats = { nativeWaits: 0, nativeControlWaits: 0, nativeControlMs: 0, admittedAdvice: 0, inspections: 0, routeReviews: 0, changes: 0, travelChecks: 0, travelFrames: 0, travelStarts: 0, travelTransitions: 0, matchedTrips: 0, travelYields: 0, travelMs: 0, movingRounds: 0, recoveryResumes: 0, noticeResumes: 0 };
     this.activity = activity;
     this.counts = { admitted: 0, terminals: 0, blocked: 0, unchanged: 0, advanced: 0, cues: 0, replans: 0 };
   }
@@ -413,6 +413,45 @@ export class CoreGoalAdvice {
         end.at<=start.at || end.at-start.at>8000 || !(end.progress>start.progress)) return false;
     this.sessionStats.movingRounds++;
     return true;
+  }
+
+  // A DSH goal can request fresh rounds while the native controller still
+  // owns the body. Briefly yield just the new goal-only step. No queued
+  // message is consumed, no receipt is created and no goal is disarmed.
+  async waitForNativeControl({payload,read,delay,signal,now=Date.now}) {
+    const {step,messages}=payload??{}, source=messages?.[0]?.source;
+    if(step!==1||messages?.length!==1||messages[0].role!=='user'||source?.kind!=='goal'||
+       !source.goalId||!Number.isSafeInteger(source.revision)||!Number.isSafeInteger(source.round)||
+       source.round<1||signal?.aborted)return;
+    const key=frame=>{
+      if(!frame?.ready||frame.injected||frame.blocked||this.busy(frame))return;
+      const {facts:f,goal:g,execution:e,nowMs:t=now()}=frame;
+      if(g?.id!==source.goalId||g.revision!==source.revision||g.phase!=='active'||
+         g.activation!=='armed'||g.roundsStarted!==source.round||!e?.run||
+         !Number.isSafeInteger(t)||!Number.isSafeInteger(e.generation)||
+         typeof f?.world?.key!=='string'||!f.world.key.trim()||f.world.key==='*'||
+         e.protocol!=='agent-mc-execution-state/v1'||e.scope!=='runtime-receipts'||
+         f?.socialRequest||f?.partyOpportunity||f?.performanceActivity?.mode!=='busy'||
+         !['combat','hold'].includes(bodyAttention({...frame,nowMs:t})))return;
+      const d=f.decisionStability,r=d?.route,s=f.decision?.state,q=f.liveQueue;
+      if(!Array.isArray(d?.identity)||!d.identity[0]||!d.identity[1]||!Number.isSafeInteger(r?.generation)||
+         !Number.isSafeInteger(f.decision?.sampledAtMs)||t<f.decision.sampledAtMs||t-f.decision.sampledAtMs>2500||
+         r.fighting!==true||s?.action?.fighting!==true||s.connection?.ready!==true||
+         s.action.task!==null||s.action.queued!==0||r.task||r.waiting?.length!==0||
+         r.windowOpen||r.cursorOccupied||r.environment||f.performanceActivity.inventoryRecovery||
+         q.running||q.waiting?.length!==0||!Number.isFinite(d.food)||
+         !Number.isFinite(d.health)||d.health<=0||d.health!==s.health||d.food!==s.food)return;
+      return JSON.stringify([activityWorld(f),e.run,e.generation,d.health,d.food]);
+    };
+    const first=key(read());
+    if(!first)return;
+    const start=now();
+    this.sessionStats.nativeControlWaits++;
+    for(let i=0;i<24&&!signal?.aborted&&now()>=start&&now()-start<6000;i++){
+      await delay(250,signal);
+      if(signal?.aborted||key(read())!==first)break;
+    }
+    this.sessionStats.nativeControlMs+=Math.max(0,now()-start);
   }
 
   async waitForTravel({ read, delay, signal, now = Date.now }) {
