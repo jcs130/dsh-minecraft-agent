@@ -30,6 +30,11 @@ const canonicalWork = name => name === 'mymc_do' ? 'mc_do' : name === 'mymc_scri
 const activityWorld = facts => JSON.stringify([facts?.world?.key, facts?.performanceActivity?.scopeId,
   facts?.decisionStability?.identity, facts?.decisionStability?.route?.generation]);
 
+const walkContext = (owner, facts, revision) => {
+  const d=facts.decisionStability;
+  return JSON.stringify([activityWorld(facts),owner.stage,owner.localId,d.route.positionEpoch,revision,d.health,d.food]);
+};
+
 // A host can attest the current stage, available options and, for an outgoing
 // action, its option ID (null opts out). Only SDK terminal events supply outcomes.
 function activityView(frame, work, port, action) {
@@ -178,7 +183,7 @@ export class CoreGoalAdvice {
     this.Recovery = autonomy?.AutonomyRecoveryPolicy ?? core.AutonomyRecoveryPolicy;
     this.Idle = autonomy?.IdleReadinessWakePolicy ?? core.IdleReadinessWakePolicy;
     this.poll = autonomy?.createTurnPoll?.(data => createHash('sha256').update(data).digest('hex'));
-    this.sessionStats = { nativeWaits: 0, nativeControlWaits: 0, nativeControlMs: 0, admittedAdvice: 0, inspections: 0, routeReviews: 0, changes: 0, travelChecks: 0, travelFrames: 0, travelStarts: 0, travelTransitions: 0, matchedTrips: 0, travelYields: 0, travelMs: 0, movingRounds: 0, recoveryResumes: 0, noticeResumes: 0 };
+    this.sessionStats = { nativeWaits: 0, nativeControlWaits: 0, nativeControlMs: 0, partyWalkWaits: 0, partyWalkMs: 0, admittedAdvice: 0, inspections: 0, routeReviews: 0, changes: 0, travelChecks: 0, travelFrames: 0, travelFrameWaits: 0, travelTerminalWaits: 0, travelSettleWaits: 0, travelSettleMs: 0, travelStarts: 0, travelTransitions: 0, matchedTrips: 0, travelYields: 0, travelMs: 0, movingRounds: 0, recoveryResumes: 0, noticeResumes: 0 };
     this.activity = activity;
     this.counts = { admitted: 0, terminals: 0, blocked: 0, unchanged: 0, advanced: 0, cues: 0, replans: 0 };
   }
@@ -263,7 +268,7 @@ export class CoreGoalAdvice {
     const view = activityView(frame, this.core.currentIdleWork?.(frame.facts, now), this.activity, { name, args });
     if (!view.options.some(o => o.id === view.optionId && o.available === true && o.kind !== 'inspect'
         && (o.kind !== 'cooperate' || o.partnerReady === true))) return null;
-    return { state, world: activityWorld(frame.facts), stage: view.goal.id, optionId: view.optionId, at: now };
+    return { state, world: activityWorld(frame.facts), stage: view.goal.id, optionId: view.optionId, revision: frame.goal.revision, at: now };
   }
 
   resetIdle(state) {
@@ -311,8 +316,8 @@ export class CoreGoalAdvice {
     const receipt = result.execution;
     if (accepted && owner?.state === state && owner.world === activityWorld(frame.facts)
         && receipt?.kind === 'task' && receipt.terminal === false && activityKey(receipt.id) && !state.owners.has(receipt.id)) {
-      const { world, stage, optionId, at } = owner;
-      state.owners.set(receipt.id, { world, stage, optionId, at,
+      const { world, stage, optionId, revision, at } = owner;
+      state.owners.set(receipt.id, { world, stage, optionId, revision, at,
         localId: receipt.evidence?.localId,
         singleTrip: args.steps?.length === 1 && args.steps[0]?.skill === 'goto' && args.steps[0]?.dryRun !== true });
       if (state.owners.size > 64) state.owners.delete(state.owners.keys().next().value);
@@ -342,6 +347,10 @@ export class CoreGoalAdvice {
    * A no-action turn may yield to its *own* native terminal event. This
    * never establishes idleness, movement, completion or a new permission. */
   ownedWalk(frame) {
+    if(!frame?.facts?.partyOpportunity)return this.#walkOwner(frame);
+  }
+
+  #walkOwner(frame) {
     const {facts:f, execution:e, goal:g, nowMs:now=Date.now()} = frame ?? {};
     const q=f?.liveQueue, r=q?.running, a=f?.performanceActivity, d=f?.decisionStability, t=d?.route;
     const active=e?.active?.[0], w=f?.world?.key;
@@ -353,19 +362,23 @@ export class CoreGoalAdvice {
       e.pendingTactics!==0 || e.detachedCount!==0 || active?.kind!=='task' || active.terminal!==false ||
       !['accepted','running'].includes(active.phase) || !recent(q?.observedAt) || q.hold || q.waiting?.length!==0 ||
       !['travel','busy'].includes(a?.mode) || !recent(a.observedAt) || !recent(d?.sampledAtMs) ||
-      d.guards?.pending || d.guards?.nativePending || f.socialRequest || f.partyOpportunity ||
+      d.guards?.pending || d.guards?.nativePending || f.socialRequest ||
       !r?.travel || r.skill!=='goto' || r.travel.dimension!==w || r.stepCount!==1 || r.stepIndex!==0 ||
       !Number.isSafeInteger(r.id) || t?.task?.id!==r.id || t.fighting!==false || t.windowOpen!==false ||
       t.cursorOccupied!==false || t.environment!==null || t.hold || !(d.health>=16) || !(d.food>=10) ||
       f.decision?.state?.constraints?.body!==null || f.decision?.state?.connection?.ready!==true) return;
     const owner=this.scope(g,e,frame.ready)?.owners.get(active.id);
-    return owner?.singleTrip && owner.world===activityWorld(f) && owner.localId===r.id ? active.id : undefined;
+    return owner?.singleTrip && owner.revision === g.revision && owner.world===activityWorld(f) && owner.localId===r.id ? active.id : undefined;
   }
 
   // A brief pre-step yield on the existing DSH turn. The SDK supplies the
   // route key and distance readings. Never sleep through an unknown write,
   // a native task of another controller, a risk or a directed message.
   travelReading(frame, accountingOnly = false, allowStart = false) {
+    return this.#walkSample(frame, { accountingOnly, allowStart });
+  }
+
+  #walkSample(frame, { accountingOnly, allowStart, pacing, notice }) {
     if (!this.poll || !frame?.ready || frame.injected || frame.barrier || frame.managedPending ||
         frame.goal?.activation !== 'armed' || this.pendingBody) return;
     const { execution: e, facts: f, nowMs = Date.now() } = frame;
@@ -374,16 +387,18 @@ export class CoreGoalAdvice {
     // The first native frame often has the accepted goto and zero velocity.
     // Allow only the original owner's safe, still-starting trip to wait briefly
     // for the SDK's travel mode. A busy frame cannot establish movement.
-    const starting = allowStart && a?.mode === 'busy' && !!this.ownedWalk(frame);
+    // A native admission can reach DSH just before the next queue sample.
+    // This snapshot can delay a read, never establish motion or completion.
+    const prior = pacing && !r && !route?.task && !route?.goalOwner && !route?.waiting?.length &&
+      !a?.inventoryRecovery && a?.mode === 'idle' && d?.health >= 16 && d.food >= 10;
+    const starting = allowStart && a?.mode === 'busy' && !!this.#walkOwner(frame);
     const recent = t => Number.isSafeInteger(t) && t <= nowMs && nowMs - t <= 2500;
-    if (!w || e?.protocol !== 'agent-mc-execution-state/v1' || e.scope !== 'runtime-receipts' ||
+    if (!w || w === '*' || !route || e?.protocol !== 'agent-mc-execution-state/v1' || e.scope !== 'runtime-receipts' ||
         e.phase !== 'started' || e.activeCount !== 1 || e.active?.length !== 1 || e.pendingCalls !== 0 ||
         e.pendingTactics !== 0 || e.detachedCount !== 0 || !recent(q?.observedAt) ||
-        (a?.mode !== 'travel' && !starting) || !recent(a.observedAt) || !recent(d?.sampledAtMs) ||
+        (a?.mode !== 'travel' && !starting && !prior) || !recent(a.observedAt) || !recent(d?.sampledAtMs) ||
         d.guards?.pending || d.guards?.nativePending || !recent(f.decision?.sampledAtMs) ||
-        f.socialRequest || f.partyOpportunity || q.hold || q.waiting?.length !== 0 ||
-        !r?.travel || r.skill !== 'goto' || r.travel.dimension !== w || r.stepCount !== 1 || r.stepIndex !== 0 ||
-        !Number.isSafeInteger(r.id) || !r.pos || !route || route.task?.id !== r.id ||
+        f.socialRequest || (f.partyOpportunity && f.partyOpportunity !== notice) || q.hold || q.waiting?.length !== 0 ||
         route.windowOpen !== false || route.cursorOccupied !== false || route.environment !== null ||
         route.fighting !== false || route.hold || !Array.isArray(route.risks) ||
         (accountingOnly ? route.risks.some(x=>x!=='visible-hostile-species-not-attack-intent')
@@ -395,12 +410,28 @@ export class CoreGoalAdvice {
     if (receipt?.kind !== 'task' || receipt.terminal !== false || !['accepted','running'].includes(receipt.phase)) return;
     const state = this.scope(frame.goal, e, frame.ready);
     const owner = state?.owners.get(receipt.id);
-    if (!owner || owner.world !== activityWorld(f) || owner.localId !== r.id || !owner.singleTrip) return;
-    const data = this.poll.runningTaskPoll({ run: e.run, scope: { scope: state.key, world: w },
+    if (!owner?.singleTrip || owner.world !== activityWorld(f) || owner.revision !== frame.goal.revision ||
+        !Number.isSafeInteger(owner.localId) || !Number.isSafeInteger(route.positionEpoch)) return;
+    const match = { owner, id:receipt.id, scope:state.key, at:q.observedAt,
+      context:walkContext(owner,f,frame.goal.revision) };
+    if (prior) {
+      if (!Number.isSafeInteger(owner.at) || nowMs < owner.at || nowMs - owner.at > 1200) return;
+      return { prior:true, ...match };
+    }
+    if (!r?.travel || r.skill !== 'goto' || r.travel.dimension !== w || r.stepCount !== 1 || r.stepIndex !== 0 ||
+        !r.pos || owner.localId !== r.id || route.task?.id !== r.id) return;
+    const signals = this.poll.runningTaskPoll({ run: e.run, scope: { scope: state.key, world: w },
       id: receipt.id, stepIndex: r.stepIndex, skill: r.skill, observedAt: q.observedAt, emitsTerminalEvent: true,
-      context: [owner.world, owner.stage, r.id, route.positionEpoch, frame.goal.revision, d.health, d.food],
-      travel: { destination: r.travel.destination, position: r.pos } }, nowMs)?.backgroundPoll;
-    if (data) return { ...data, at: q.observedAt, owner, starting };
+      context: match.context,
+      travel: { destination: r.travel.destination, position: r.pos } }, nowMs);
+    const common = { ...match, starting,
+      destination: JSON.stringify(r.travel.destination) };
+    if (signals?.backgroundPoll) return { ...signals.backgroundPoll, ...common };
+    // Close to the destination the SDK returns a terminal subscription
+    // instead of distance buckets. It cannot establish a moving round.
+    if (pacing && typeof signals?.pendingEventKey === 'string' && signals.pendingEventKey &&
+        Number.isFinite(r.pos.x) && Number.isFinite(r.pos.z) && d.health >= 16 && d.food >= 10)
+      return { ...common, terminalKey: signals.pendingEventKey };
   }
 
   // Compare two authenticated SDK readings within one host turn. This
@@ -454,6 +485,105 @@ export class CoreGoalAdvice {
     this.sessionStats.nativeControlMs+=Math.max(0,now()-start);
   }
 
+  // A fresh, authenticated gather can coincide with the last packets of
+  // a single walk. A model call against that transient busy frame discards
+  // the action schema and may use most of the notice lifetime. Wait only in
+  // this accepted step. The normal party gates still re-read current facts.
+  async waitForPartyWalk({read,delay,signal,noticeAt,now=Date.now}) {
+    if (typeof noticeAt!=='function' || signal?.aborted) return;
+    const match=frame=>{
+      const f=frame?.facts,v=f?.partyOpportunity,g=v?.gather;
+      if (!g || frame.blocked || v.phase!=='status' || v.verifyNotice!=='gather' ||
+          g.goal!=='arena' || g.confirmed!==false || !g.leaderName) return;
+      const t=frame.nowMs??now(), at=noticeAt(v,t), d=f.decisionStability;
+      const danger=f.decision?.state?.danger;
+      if (!Number.isSafeInteger(at) || at<=0 || t<at || t-at>=60000 ||
+          !d?.identity?.[0] || !d.identity[1] || !Number.isSafeInteger(d.route?.generation) ||
+          !Array.isArray(d.route.risks) || d.route.risks.length || danger?.hostileCount!==0 ||
+          danger.water!==false || !Number.isSafeInteger(f.decision.sampledAtMs) ||
+          t<f.decision.sampledAtMs || t-f.decision.sampledAtMs>2500) return;
+      if (!frame.ready || !frame.execution || !frame.goal) return;
+      const {execution:e,goal:owner}=frame;
+      const key=JSON.stringify([e.run,e.generation,activityWorld(f),owner.id,owner.revision,at,g.leaderName]);
+      return {key,at,t,notice:v};
+    };
+    const sample=frame=>{
+      const x=match(frame);
+      if (!x || !this.#walkOwner(frame)) return;
+      const point=this.#walkSample(frame,{allowStart:true,pacing:true,notice:x.notice});
+      if (point && !point.prior) return {...x,point};
+    };
+    const first=sample(read());
+    if (!first || this.lastPartyWait===first.key) return;
+    this.lastPartyWait=first.key;
+    const start=now();
+    this.sessionStats.partyWalkWaits++;
+    try {
+      let previous=first, limit=1500;
+      for (let i=0;i<90 && !signal?.aborted;i++) {
+        const elapsed=now()-start, left=first.at+60000-previous.t;
+        if (elapsed<0 || elapsed>=limit || left<=100) return;
+        await delay(Math.min(100,limit-elapsed),signal);
+        if (signal?.aborted) return;
+        const frame=read(),next=sample(frame),before=previous.point;
+        if (!next) {
+          await this.#settleWalk(before,frame,{read,delay,signal,now,
+            sameNotice:s=>match(s)?.key===first.key && first.at+60000-(s.nowMs??now())>100});
+          return;
+        }
+        const p=next.point;
+        if (next.key!==first.key || next.t<previous.t || p.owner!==before.owner || p.context!==before.context ||
+            p.destination!==before.destination || p.at<before.at || before.terminalKey && before.terminalKey!==p.terminalKey ||
+            p.progress<before.progress) return;
+        // Only measured SDK progress can extend the first 1.5 seconds.
+        // Keep time for the roster checks and the model. Never renew a notice.
+        if (left>15000 && !p.starting && p.at>before.at && p.progress>before.progress)
+          limit=Math.min(9000,elapsed+2400);
+        previous=next;
+      }
+    } finally {
+      this.sessionStats.partyWalkMs+=Math.max(0,now()-start);
+    }
+  }
+
+  // The receipt can arrive a few ticks before the next idle snapshot. Only
+  // coalesce an otherwise quiet, grounded frame for that completed walk.
+  // The next prompt still passes all normal authority and activity checks.
+  async #settleWalk(point, frame, {read, delay, signal, now, sameNotice}) {
+    const matches = current => {
+      if (!current?.ready || current.injected || current.blocked || current.barrier ||
+          current.managedPending || this.pendingBody || signal?.aborted) return false;
+      const {facts:f, execution:e, goal:g, nowMs:t=now()}=current;
+      const a=f?.performanceActivity, q=f?.liveQueue, d=f?.decisionStability, r=d?.route;
+      const s=f?.decision?.state, last=e?.latestTerminal;
+      const recent=at=>Number.isSafeInteger(at) && at<=t && t-at<=2500;
+      return g?.phase==='active' && g.activation==='armed' && g.revision===point.owner.revision &&
+        e?.protocol==='agent-mc-execution-state/v1' && e.scope==='runtime-receipts' && e.phase==='started' &&
+        point.scope===JSON.stringify([g.id,g.objective,e.run,e.generation]) &&
+        last?.kind==='task' && last.id===point.id && last.terminal===true && last.phase==='completed' &&
+        e.active?.length===0 && bodyAttention({...current,nowMs:t})==='unconfirmed' &&
+        (sameNotice ? sameNotice(current) : !f?.partyOpportunity) && !f?.socialRequest && a?.mode==='busy' && !a.inventoryRecovery &&
+        recent(a.observedAt) && recent(q?.observedAt) && q.observedAt>=point.at &&
+        recent(d?.sampledAtMs) && recent(f.decision?.sampledAtMs) && r?.waiting?.length===0 &&
+        !r.task && !r.hold && !r.goalOwner && r.fighting===false && r.environment===null &&
+        r.windowOpen===false && r.cursorOccupied===false && r.risks?.length===0 &&
+        s?.danger?.hostileCount===0 && s.danger.water===false && s.constraints?.body===null &&
+        s.constraints.grounded===true && s.connection?.ready===true && d.health>=16 && d.food>=10 &&
+        point.context===walkContext(point.owner,f,g.revision);
+    };
+    if (!matches(frame)) return;
+    const start=now();
+    this.sessionStats.travelSettleWaits++;
+    try {
+      for(let i=0;i<12 && now()>=start && now()-start<1200;i++) {
+        await delay(100,signal);
+        if(signal?.aborted || !matches(read())) break;
+      }
+    } finally {
+      this.sessionStats.travelSettleMs+=Math.max(0,now()-start);
+    }
+  }
+
   async waitForTravel({ read, delay, signal, now = Date.now }) {
     if (!this.poll || signal?.aborted) return;
     const start = now();
@@ -462,24 +592,61 @@ export class CoreGoalAdvice {
       this.sessionStats.travelChecks++;
       if (observed.facts?.performanceActivity?.mode === 'travel') this.sessionStats.travelFrames++;
     }
-    let point = this.travelReading(observed, false, true);
+    let point = this.#walkSample(observed, {allowStart:true,pacing:true});
     if (!point || point.owner.yielded || point.starting &&
         (!Number.isSafeInteger(point.owner.at) || start < point.owner.at || start-point.owner.at > 1500)) return;
     point.owner.yielded = true;
+    const nextPoint = async () => {
+      const frame=read();
+      const next=this.#walkSample(frame,{allowStart:point.prior || point.starting,pacing:true});
+      if (!next) await this.#settleWalk(point,frame,{read,delay,signal,now});
+      return next;
+    };
+    if (point.prior) {
+      this.sessionStats.travelFrameWaits++;
+      for (let i=0; i<12 && point.prior && now()>=start && now()-start<1200; i++) {
+        await delay(100, signal);
+        if (signal?.aborted) return;
+        const next = await nextPoint();
+        if (!next || next.owner !== point.owner || next.at < point.at || next.context !== point.context) return;
+        point = next;
+      }
+      if (point.prior) return;
+    }
+    const motionStart = now();
     if (point.starting) this.sessionStats.travelStarts++;
     else this.sessionStats.matchedTrips++;
     // Bound even a broken wall clock. Deliver the next prompt immediately
     // when progress stalls, the scope changes, or a message needs attention.
+    // The SDK samples at ~1 Hz and reports progress in two-block buckets.
+    // Once advancing, allow one *fresh* level bucket. A frozen feed, reversal,
+    // danger or any change of owner still releases the step immediately.
     let advanced = false;
-    for (let i = 0; i < 24 && now() >= start && now() - start < 7200; i++) {
+    for (let i = 0; i < 40 && now() >= start && now() - start < 12000; i++) {
+      if (point.terminalKey) {
+        this.sessionStats.travelTerminalWaits++;
+        // Never make a second subscription, send a poll, or infer arrival.
+        const since = now();
+        for (let j=0; j<21 && now()>=since && now()-since<2100 && now()-start<12000; j++) {
+          await delay(100, signal);
+          if (signal?.aborted) return;
+          const next = await nextPoint();
+          if (!next || next.owner !== point.owner || next.terminalKey !== point.terminalKey || next.at < point.at) break;
+          point = next;
+        }
+        break;
+      }
       await delay(300, signal);
       if (signal?.aborted) return;
-      const next = this.travelReading(read(), false, point.starting);
-      if (!next || next.owner !== point.owner || next.key !== point.key || next.at < point.at ||
-          next.progress < point.progress || now() - point.at > 1500) break;
+      const next = await nextPoint();
+      if (!next || next.prior || next.owner !== point.owner || next.at < point.at ||
+          next.destination !== point.destination || next.context !== point.context) break;
+      if (next.terminalKey) { point = next; continue; }
+      if (next.key !== point.key || next.progress < point.progress ||
+          now() - point.at > (advanced && next.at > point.at ? 2400 : 1500)) break;
       if (point.starting) {
         if (next.starting) {
-          if (i >= 3 || now() - start >= 1200) break;
+          if (i >= 3 || now() - motionStart >= 1200) break;
           continue;
         }
         this.sessionStats.travelTransitions++;

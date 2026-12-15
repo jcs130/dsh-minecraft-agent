@@ -10,6 +10,15 @@ const canRestore=s=>s?.context&&s.context.length>0&&s.attention==='idle'&&!s.den
  s.f?.position?.length===3&&s.f.position.every(Number.isFinite)&&s.route?.fighting===false&&
  s.route?.windowOpen===false&&s.route?.cursorOccupied===false&&!s.route?.hold&&!s.route?.environment&&
  Number.isSafeInteger(s.now)&&!s.party?.verifyNotice
+export function replyReadValid(s,reply){
+ return !!reply&&safe(s)&&canRestore(s)&&!!s.owner&&s.owner===reply.owner&&
+   s.context===reply.context&&s.party.noticeAt===reply.notice&&s.party.phase==='trial'&&
+   s.party.replyAttempted===true&&s.party.partnerReady===true&&s.party.peer===reply.peer&&
+   s.party.gather?.confirmed===true&&s.party.gather.leaderName===reply.peer&&
+   s.party.gather.at===reply.notice&&s.party.gather.goal==='arena'&&!s.party.permit&&
+   !s.party.afterTravel&&!s.party.replyPermit&&Number.isSafeInteger(reply.at)&&
+   s.now>=reply.at&&s.now-reply.at<10000&&s.now-reply.notice<48000&&!s.route?.risks?.length
+}
 export function inviteCheck(){
  let active,last,autoAt,resumeAt,lastReceipt,preNotice
  const restored=new Set()
@@ -70,6 +79,13 @@ export function inviteCheck(){
     active={key:last,start:continuation?cached.start:at,phase:'roster',why:'gather',arenaLeader:leader}
     return true
   },
+  // The native reply rechecked status and roster. Recover only the missing
+  // trial read while the original notice still has a full dispatch window.
+  afterReply(s,reply){
+    if(active||!replyReadValid(s,reply))return false
+    active={key:key(s),start:reply.at,phase:'trial',why:'gather',leader:reply.peer,reply}
+    return true
+  },
   request(s,a){
     if(!safe(s)||!exact(a)||!['status','plan'].includes(s.party.phase)||key(s)===last)return false
     last=key(s)
@@ -86,7 +102,7 @@ export function inviteCheck(){
       const item=active
       let confirmed=false
       await this.tick(s,async input=>{
-        const reply=await read(input,s),d=reply?.data
+        const reply=await read(input,s,item.reply),d=reply?.data
         confirmed=!reply?.failed&&!d?.busy&&!d?.reused&&d?.query===input.query&&
           typeof d.requestId==='string'&&!!d.requestId&&d.phase==='replied'&&
           d.outcomeUnknown===false&&d.reply?.ok===true
@@ -143,6 +159,7 @@ export function inviteCheck(){
       return
     }
     if(!safe(s)||item.key!==key(s)||s.now<item.start||s.now-item.start>=10000){active=undefined;return}
+    if(item.reply&&!replyReadValid(s,item.reply)){active=undefined;return}
     if(item.why==='receipt'){
       active=undefined
       if(s.party.phase!=='check-only'||s.party.verifyNotice!=='receipt'||!(s.health>=16)||
