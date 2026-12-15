@@ -118,3 +118,36 @@ test('the installed pack exposes exactly one DSH companion tool and the correspo
   assert.match(index.structuredContent.text,/companions：伙伴/)
  }finally{await c.close();await server.close()}
 })
+
+
+import {companionEventView} from '../src/qiandengji/companion-surface.mjs'
+test('World typed roster rows and status replies preserve the original selector and correlation',async()=>{
+ for(const query of ['party.roster','party.status','party.invitation']){
+   const quote='玩家 maidId 与女仆是名字'
+   const row={roster:[{name:quote,companion:{maidId:id}}],memberDetails:[{companion:{maidId:id,companionId:'other'}}],companion:{maidId:id},presentPlayers:1}
+   const receipt={phase:'replied',query,requestId:'reply-1',reply:{data:row,text:'MC_PARTY_STATE '+JSON.stringify(row)}}
+   const before=structuredClone(receipt)
+   const {view}=fixture({data:receipt,text:'typed\n'+JSON.stringify(receipt)})
+   const result=await view.call('mymc_query_receipt',{requestId:'reply-1'})
+   const d=result.data
+   assert.equal(d.query,query)
+   assert.equal(d.requestId,'reply-1')
+   assert.deepEqual(d.reply.data.roster[0],{name:quote,companion:{companionId:id}})
+   assert.deepEqual(d.reply.data.companion,{companionId:id})
+   assert.deepEqual(d.reply.data.memberDetails[0].companion,{identityConflict:true})
+   assert.equal(d.reply.data.presentPlayers,1)
+   assert.deepEqual(JSON.parse(result.text.split('\n')[1]),d)
+   assert.deepEqual(receipt,before)
+   const foreign=fixture({data:receipt,text:'other\n'+JSON.stringify({...receipt,requestId:'reply-2'})})
+   assert.equal((await foreign.view.call('mymc_query',{query})).text,'other\n'+JSON.stringify({...receipt,requestId:'reply-2'}))
+ }
+})
+test('only authenticated native server notices receive the optional World companion labels',()=>{
+ const text='[MC 系统] [女仆·恢复] 同伴 已再次确认原UUID存活；观察于现场'
+ const event={text,origin:'external',type:'mymc.chat',meta:{channel:'system',executionFeedback:{kind:'server-message'}}}
+ const view=companionEventView(event)
+ assert.match(view.text,/伙伴·恢复/)
+ assert.equal(event.text,text)
+ for(const other of [{...event,origin:'self'},{...event,type:'mc.chat'},{...event,meta:{channel:'system'}},
+   {...event,meta:{...event.meta,channel:'public'}},{...event,text:'玩家引用 '+text}])assert.equal(companionEventView(other),other)
+})

@@ -204,12 +204,14 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
     ...(recovery || typeof onRuntime?.onWorldEvent === 'function'
       ? { eventObservers: [recovery?.observe, onRuntime?.onWorldEvent].filter(fn => typeof fn === 'function') } : {}),
     ...(decisions ? { decisions, decisionHistoricalContext: false } : {}) };
-  let packQueries, partyBridge;
+  let packQueries, partyBridge, partyNotice;
   if (config.serverPack === 'qiandengji') {
     const { MymcAgentRuntime, MYMC_DEFAULTS, readServerGuide, QIANDENGJI_SERVER_QUERIES } = await import('agent-mc-qiandengji');
     packQueries = QIANDENGJI_SERVER_QUERIES;
     cfg = merge(MYMC_DEFAULTS, minecraft);
     let world = onRuntime?.createQiandengjiWorld?.({ ...runtimeOptions, cfg });
+    if ((world || !onRuntime) && needsPartyAdapter(config,packQueries,body.injected))
+      partyNotice=(await import('./qiandengji/party-context.mjs')).partyNoticeAt;
     if (!world && !onRuntime && needsPartyAdapter(config, packQueries, body.injected)) {
       const {createPartyWorld} = await import('./qiandengji/party-world.mjs');
       const {actionSupport,selectors} = await import('./qiandengji/party-engine.mjs');
@@ -224,9 +226,10 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
     runtime = body.create(coreClient, { ...runtimeOptions, cfg });
   } else throw Error('Unknown explicit Minecraft server pack');
   onRuntime?.(runtime);
-  let mcpRuntime=runtime, toolConfig=config.tools;
+  let mcpRuntime=runtime, toolConfig=config.tools, eventView;
   if(config.serverPack==='qiandengji'){
-    const {companionSurface,companionFilters}=await import('./qiandengji/companion-surface.mjs');
+    const {companionSurface,companionFilters,companionEventView}=await import('./qiandengji/companion-surface.mjs');
+    eventView=companionEventView;
     mcpRuntime=companionSurface(runtime);
     toolConfig=companionFilters(config.tools);
   }
@@ -549,7 +552,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
       text: () => JSON.stringify({ run: runtime.journal.run, nextCursor: eventCursor, events: (() => {
         const events = inbox.present(condenser.since(shownCursor, eventTail), condenser.since(0, 0),
           runtime.journal.run, view.events);
-        const list = (coreClient.compactEvents ?? compactEvents)(events, view.events, view.eventChars, runtimeOptions.timezone);
+        const list = (coreClient.compactEvents ?? compactEvents)(eventView ? events.map(eventView) : events, view.events, view.eventChars, runtimeOptions.timezone);
         renderedCursor = Math.max(renderedCursor, ...list.map(e => e.cursor ?? 0)); return list;
       })() }) });
     const gameTools = new Set(tools.map(tool => tool.name));
@@ -965,6 +968,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
       continuation.bindArmed(currentGoal());
       const resumed = await continuation.tick({ goals: ctx.goals, agent: handle.agent,
         ready: continuationGate({ sessionId, read: wakeFrame, advice, eventWake }),
+        reviewWindow: !managedGoals && !body.injected ? () => advice.reviewWindow(wakeFrame(),partyNotice) : undefined,
         recoverDisarmed: ports => selfWake.maxTokens.resume(ports, wakeFrame),
         flush: () => ctx.sessions.flush(handle.agent.session),
         beforeResume: () => { guard.progress.reset(); noop.reset(); progressStats.closedBy = null; } });

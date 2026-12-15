@@ -180,7 +180,7 @@ test('stand down for an upstream party pack, an existing owner, a generic server
   assert.equal(needsPartyAdapter(cfg,installed),!!selectors)
   assert.equal(partyContext({tools:[]}),undefined)
 })
-function host({writable=false,reply=solo}={}){
+function host({writable=false,reply=solo,onRead}={}){
  const d={position:[1,2,3],identity:['realm','self'],route:{generation:3,windowOpen:false,cursorOccupied:false,fighting:false},
   sampledAtMs:9950,health:20,food:16}
  const frame={ready:true,nowMs:10000,execution:{phase:'started',run:'run',generation:1},
@@ -189,6 +189,8 @@ function host({writable=false,reply=solo}={}){
  const ctx=partyContext({tools:[{name:'mymc_query'},{name:'mymc_command'}],current:()=>frame,actionSupport:writable,selectors,
    eligible:f=>!f.blocked,read:async input=>{
      calls.push(input.query)
+     const forced=onRead?.(frame,input.query,calls)
+     if(forced)return forced
      if(reply==='unknown')throw Error('unavailable')
      return {data:{query:input.query,phase:'replied',outcomeUnknown:false,requestId:'q',reply:{ok:true,data:reply}}}
    }})
@@ -423,4 +425,214 @@ test('only the verified personal pair can be offered to the native planner as a 
  h.frame.nowMs+=4000
  assert.equal(h.ctx.activity(),undefined)
  assert.deepEqual(h.calls,[])
+})
+
+
+test('personal trial report explains insufficient travel mana and supersedes a live offer',()=>{
+ const f=fixture()
+ invitedToTravel(f)
+ assert(f.view().permit)
+ const low={...away,reason:'travel_mana_required',nextCommand:'/mycli status',travelMana:6,
+   requiresWorldAction:true,entrance:{x:40,y:73,z:18},missingEquipment:['靴子','护腿']}
+ f.trial(low)
+ const v=f.view()
+ assert.equal(v.phase,'travel-mana')
+ assert.equal(v.permit,undefined)
+ assert.deepEqual(v.travel,{reason:low.reason,travelMana:6,entrance:[40,73,18]})
+ assert.deepEqual(v.preparation.missing,['靴子','护腿'])
+ const h=host({writable:true})
+ h.frame.facts.partyOpportunity={...v,at:h.frame.nowMs}
+ const ctx=JSON.parse(h.ctx.text())
+ assert.equal(ctx.choice,undefined)
+ assert.equal(ctx.read,undefined)
+ assert.equal(h.ctx.activity().options[0].kind,'prepare')
+ assert.match(ctx.decision,/魔力不足/)
+ f.add(15001)
+ assert(!f.view().travel)
+ assert.notEqual(f.view().phase,'travel-mana')
+ for(const extra of [{recipient:mate.name},{worldKey:'other:world'},{canStart:true},{travelMana:'6'},
+  {travelMana:-1},{requiresWorldAction:false},{nextCommand:'/say other'},{participant:true}]){
+   f.trial({...low,...extra})
+   assert(!f.view()?.travel)
+   assert(!f.view()?.permit)
+ }
+ f.trial({...low,entrance:{x:4,y:20,z:'other'}})
+ assert.equal(f.view()?.travel?.entrance,undefined)
+ f.me.online=[user]
+ assert(!f.view()?.travel)
+})
+
+test('distance and landing come only from the personal roster and the server profile',()=>{
+ const f=fixture()
+ f.notice(gather({goal:'arena',x:1,z:2}))
+ const r={...joined,members:[joined.members[0],{...joined.members[1],sameWorld:true,distance:226.9}]}
+ f.status(r)
+ assert(!f.view().travel)
+ assert.equal(f.view().distance,undefined)
+ assert(f.read('party.roster',roster))
+ f.trial({...away,travelMana:6,entryTravel:{step:{at:[1,0,2]}}})
+ const v=f.view()
+ assert.equal(v.distance,226.9)
+ assert.equal(v.phase,'approach')
+ assert.equal(v.travel.travelMana,6)
+ assert.equal(v.travel.reason,'reach_trial_entrance')
+ assert.equal(v.travel.landing?.length,3)
+ assert.notDeepEqual(v.travel.landing,[1,0,2])
+ f.add(15001)
+ assert.equal(f.view().distance,undefined)
+ assert.equal(f.view().travel,undefined)
+ f.status({...r,members:[r.members[0],{...r.members[1],sameWorld:false}]})
+ f.read('party.roster',roster)
+ assert.equal(f.view()?.distance,undefined)
+})
+
+
+test('an identical arena gather between personal status and roster keeps the original read deadline',()=>{
+ const f=fixture(),wire=gather({goal:'arena',joinCommand:TRAVEL})
+ f.notice(wire)
+ const start=f.view().noticeAt
+ f.add(20000)
+ f.status(joined)
+ assert.equal(f.view().phase,'roster')
+ f.notice(wire)
+ assert.equal(f.view().phase,'roster')
+ assert.equal(f.view().noticeAt,start)
+ assert(!f.view().permit)
+ f.read('party.roster',roster)
+ f.trial(away)
+ const t=f.view().permit
+ assert(t)
+ f.notice(wire)
+ assert.equal(f.view().permit,t)
+ assert.equal(f.view().noticeAt,start)
+ assert(!f.reserve(t,TRAVEL))
+ f.notice('MC_PARTY_EVENT {"schemaVersion":1,"event":"party_removed"}')
+ f.notice(wire)
+ assert(!f.view()?.permit)
+ assert(!f.view()?.partnerReady)
+ assert.equal(f.view().verifyNotice,'gather')
+ const g=fixture()
+ g.notice(wire)
+ g.add(21000)
+ g.status(joined)
+ g.notice(gather({goal:'here'}))
+ assert.notEqual(g.view()?.phase,'roster')
+ assert(!g.view()?.permit)
+ const expired=fixture()
+ expired.notice(wire)
+ expired.add(46000)
+ expired.status(joined)
+ expired.notice(wire)
+ assert.equal(expired.view().verifyNotice,'gather')
+ assert.equal(expired.view().noticeAt,start+46000)
+})
+
+
+import {partyNoticeAt} from '../src/qiandengji/party-context.mjs'
+test('a generic chat, stale handshake or completed trial is never a new party notice',()=>{
+ const f=fixture()
+ f.notice(gather({goal:'arena'}))
+ const v=f.view()
+ const at=v.noticeAt
+ assert.equal(partyNoticeAt(v,at),at)
+ assert.equal(partyNoticeAt(v,at+4000),undefined)
+ assert.equal(partyNoticeAt({...v,at:at+60000},at+60000),undefined)
+ assert.equal(partyNoticeAt({...v,verifyNotice:'receipt'},at),undefined)
+ assert.equal(partyNoticeAt({...v,gather:null},at),undefined)
+ f.pair()
+ const b=f.view()
+ assert.equal(partyNoticeAt(b,at),at)
+ assert.equal(partyNoticeAt({...b,partnerReady:false},at),undefined)
+ assert.equal(partyNoticeAt({...b,phase:'same-run'},at),undefined)
+ assert.equal(partyNoticeAt({at,noticeAt:at,phase:'status',verifyNotice:'invite'},at),at)
+})
+
+
+test('a slow turn can see the prior pack landmark for a fresh recheck, never a stale instruction or admission',()=>{
+ const f=fixture()
+ f.notice(gather({goal:'arena',x:9,z:12}))
+ f.pair()
+ f.trial({...away,travelMana:6})
+ const first=f.view(), point=first.travel.landing
+ assert.equal(first.lastLanding,undefined)
+ assert(point)
+ f.add(21000)
+ const v=f.view()
+ assert.equal(v.travel,undefined)
+ assert.equal(v.distance,undefined)
+ assert.equal(v.refreshRequired,true)
+ assert.deepEqual(v.lastLanding,{observedAt:v.at-21000,worldKey:world,point})
+ assert.equal(v.permit,first.permit)
+ assert(!f.reserve(v.permit,TRAVEL))
+ const h=host({writable:true})
+ h.frame.nowMs=h.d.sampledAtMs=v.at
+ h.frame.facts.partyOpportunity=v
+ let projected=JSON.parse(h.ctx.text())
+ assert.match(projected.landmark,/21 秒前/)
+ assert(projected.landmark.includes('ΔX '+(point[0]-1)+'、ΔZ '+(point[2]-3)))
+ assert.equal(projected.travel,undefined)
+ assert.equal(projected.choice.args.partyPermit,first.permit)
+ assert.deepEqual(h.calls,[])
+ v.lastLanding.point[0]=50
+ assert.deepEqual(f.view().lastLanding.point,point)
+ h.frame.facts.world.key='other:world'
+ assert.equal(JSON.parse(h.ctx.text()||'{}').landmark,undefined)
+ f.add(24001)
+ assert(!f.view()?.lastLanding)
+ assert(!f.view()?.permit)
+})
+test('a removed teammate, new personal failure or a changed world drops the old trial landmark',()=>{
+ for(const reason of ['removed','world','mana','peer']){
+   const f=fixture()
+   invitedToTravel(f)
+   f.trial({...away,travelMana:6})
+   f.add(22000)
+   assert(f.view().lastLanding)
+   if(reason==='removed')f.notice('MC_PARTY_EVENT {"schemaVersion":1,"event":"party_removed"}')
+   if(reason==='world')f.me.world='other:world'
+   if(reason==='mana')f.trial({...away,reason:'travel_mana_required',nextCommand:'/mycli status',travelMana:6,requiresWorldAction:true})
+   if(reason==='peer')f.me.online=[user]
+   assert(!f.view()?.lastLanding,reason)
+   assert(!f.reserve(f.view()?.permit,TRAVEL))
+ }
+})
+
+
+test('one admitted turn can consume completed gather reads without waiting for a model turn',async()=>{
+ for(const interrupt of ['none','damage','goal','world','scope','hold','removed','late','busy','unknown','wrong-query','stale']){
+   const h=host({writable:true,onRead:(frame,name,calls)=>{
+     const f=frame.facts,d=f.decisionStability,v=f.partyOpportunity
+     frame.nowMs+=150
+     d.sampledAtMs=v.at=frame.nowMs
+     if(calls.length===1){
+       assert.equal(name,selectors.invitation)
+       Object.assign(v,{phase:'roster',peer:mate.name})
+     } else if(calls.length===2){
+       assert.equal(name,selectors.roster)
+       Object.assign(v,{phase:'trial',partnerReady:true,gather:{...v.gather,confirmed:true,at:v.noticeAt}})
+       if(interrupt==='damage')d.health=8
+       if(interrupt==='goal')frame.goal.id='other'
+       if(interrupt==='world')f.world.key='other:world'
+       if(interrupt==='scope')frame.execution.generation++
+       if(interrupt==='hold')d.route.hold=true
+       if(interrupt==='removed')delete f.partyOpportunity
+       if(interrupt==='late')frame.nowMs=d.sampledAtMs=v.at=frame.nowMs+10500
+       if(interrupt==='stale')frame.nowMs+=4000
+       if(['busy','unknown','wrong-query'].includes(interrupt))return {data:{query:interrupt==='wrong-query'?'journal':name,
+         requestId:'g2',phase:'replied',busy:interrupt==='busy',outcomeUnknown:interrupt==='unknown',reply:{ok:true}}}
+     } else {
+       assert.equal(name,'trial.status')
+       Object.assign(v,{phase:'approach',permit:'checked',command:TRAVEL})
+     }
+   }})
+   h.frame.facts.partyOpportunity={phase:'status',at:10000,noticeAt:9900,verifyNotice:'gather',
+     gather:{goal:'arena',leaderName:mate.name}}
+   assert(await h.step())
+   assert.deepEqual(h.calls,[selectors.invitation,selectors.roster,...(interrupt==='none'?['trial.status']:[])],interrupt)
+   if(interrupt==='none'){
+     assert.equal(JSON.parse(h.ctx.text()).choice.args.partyPermit,'checked')
+     assert(!await h.step())
+     assert.equal(h.ctx.stats.reads,3)
+   }
+ }
 })

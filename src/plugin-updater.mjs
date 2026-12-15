@@ -104,6 +104,68 @@ export function selectReleaseUpdate(releases, currentVersion, { channel = 'prere
   return best;
 }
 
+const RELEASE_REPO = 'jcs130/dsh-minecraft-agent';
+const RELEASE_BASE = 'https://github.com/' + RELEASE_REPO + '/releases';
+const RELEASE_ID = 'tag:github.com,2008:Repository/1334990187/';
+
+// GitHub's public feeds may still work on a shared network that cannot reach the API.
+function transientApiFailure(error) {
+  const code = error?.cause?.code ?? error?.code;
+  return ['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'ETIMEDOUT',
+    'ECONNRESET', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH'].includes(code);
+}
+
+// This path is intentionally limited to this repository's explicit RC tags.
+// Do not interpret release prose as metadata, follow links or infer stability.
+async function publicDocument(fetchImpl, suffix, type, signal) {
+  const url = RELEASE_BASE + suffix;
+  const response = await fetchImpl(url, { method: 'GET', signal, redirect: 'error',
+    headers: { accept: type, 'user-agent': 'dsh-minecraft-agent-updater' } });
+  const limit = 1024 * 1024;
+  if (!response.ok || !response.body || response.redirected || (response.url && response.url !== url) ||
+      response.headers.get('content-type')?.split(';')[0].trim() !== type ||
+      Number(response.headers.get('content-length')) > limit) throw Error('GitHub 发布源不可用');
+  const bytes = []; let size = 0;
+  for await (const chunk of response.body) {
+    if ((size += chunk.byteLength) > limit) throw Error('GitHub 发布信息过大');
+    bytes.push(chunk);
+  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(bytes));
+}
+
+async function publicRc(fetchImpl, version, signal, reason) {
+  const xml = await publicDocument(fetchImpl, '.atom', 'application/atom+xml', signal);
+  const bad = () => Error('GitHub 发布信息不完整，未安装。请在发布页核对附件和 SHA-256。');
+  if (!xml.includes('<id>tag:github.com,2008:' + RELEASE_BASE + '</id>') ||
+      !xml.trimEnd().endsWith('</feed>') || /<!DOCTYPE|<!\[CDATA\[/i.test(xml)) throw bad();
+  let best;
+  for (const fragment of xml.split('<entry>').slice(1)) {
+    const header = fragment.split(/<content\b|<\/entry>/, 1)[0];
+    const id = header.match(/^\s*<id>([^<]+)<\/id>/)?.[1];
+    if (!id?.startsWith(RELEASE_ID)) throw bad();
+    const tag = id.slice(RELEASE_ID.length);
+    if (!/^v\d{1,8}\.\d{1,8}\.\d{1,8}-rc\.\d{1,8}$/.test(tag)) continue;
+    if (!header.includes('href="' + RELEASE_BASE + '/tag/' + tag + '"')) throw bad();
+    if (!best || compareSemver(tag, best.tag) > 0) best = { tag, date: header.match(/<updated>([^<]+)<\/updated>/)?.[1] };
+  }
+  if (!best) throw bad();
+  if (compareSemver(best.tag, version) <= 0) return null;
+  const { tag, date } = best;
+  const html = await publicDocument(fetchImpl, '/expanded_assets/' + tag, 'text/html', signal);
+  const rows = html.split(/<li\b/i).slice(1).map(s => s.split('</li>', 1)[0]);
+  const name = 'jcs130-dsh-minecraft-agent-' + tag.slice(1) + '.tgz';
+  const assets = [name, name + '.sha256'].map(file => {
+    const href = '/' + RELEASE_REPO + '/releases/download/' + tag + '/' + file;
+    const matches = rows.filter(row => row.includes('href="' + href + '"'));
+    if (matches.length !== 1 || matches[0].split('<a ').length !== 2) throw bad();
+    const hashes = Array.from(matches[0].matchAll(/<span\b[^>]*>\s*sha256:([0-9a-f]{64})\s*<\/span>/g));
+    if (hashes.length !== 1) throw bad();
+    return { name: file, digest: 'sha256:' + hashes[0][1], browser_download_url: 'https://github.com' + href };
+  });
+  return selectReleaseUpdate([{ tag_name: tag, prerelease: true, html_url: RELEASE_BASE + '/tag/' + tag,
+    published_at: date, body: reason + '，已从同一仓库的公开发行页核实预览版和附件摘要。', assets }], version);
+}
+
 function parseSha256Text(raw) {
   const match = /\b([a-f0-9]{64})\b/i.exec(String(raw ?? ''));
   return match ? match[1].toLowerCase() : null;
@@ -113,7 +175,7 @@ function parseSha256Text(raw) {
 export function createPluginUpdater({
   directory,
   currentVersion,
-  repo = 'jcs130/dsh-minecraft-agent',
+  repo = RELEASE_REPO,
   fetchImpl = fetch,
   pluginManager,
   stopRunning,
@@ -204,14 +266,34 @@ export function createPluginUpdater({
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(Error('Update check timed out')), CHECK_TIMEOUT_MS);
     try {
-      const response = await fetchImpl(`https://api.github.com/repos/${repo}/releases?per_page=15`, {
-        method: 'GET', signal: controller.signal,
-        headers: { accept: 'application/vnd.github+json', 'user-agent': 'dsh-minecraft-agent-updater' },
-      });
-      if (!response.ok) throw Error(`GitHub API ${response.status}`);
-      const releases = await response.json();
-      if (!Array.isArray(releases)) throw Error('GitHub 发布列表格式无效');
-      state.latest = selectReleaseUpdate(releases, installed(), { channel });
+      const allowRc = repo === RELEASE_REPO && channel === 'prerelease';
+      let response;
+      try {
+        response = await fetchImpl(`https://api.github.com/repos/${repo}/releases?per_page=15`, {
+          method: 'GET', signal: controller.signal, redirect: 'error',
+          headers: { accept: 'application/vnd.github+json', 'user-agent': 'dsh-minecraft-agent-updater' },
+        });
+      } catch (err) {
+        if (!allowRc || !(controller.signal.aborted || transientApiFailure(err))) throw err;
+      }
+      const limited = response?.status === 429 ||
+        (response?.status === 403 && response.headers?.get?.('x-ratelimit-remaining') === '0');
+      if (allowRc && (!response || limited || [502, 503, 504].includes(response.status))) {
+        clearTimeout(timer);
+        await response?.body?.cancel?.();
+        const reason = limited ? 'GitHub API 限流' : response ? 'GitHub API ' + response.status : 'GitHub API 暂不可用';
+        try {
+          state.latest = await publicRc(fetchImpl, installed(), AbortSignal.timeout(CHECK_TIMEOUT_MS), reason);
+        } catch (err) {
+          throw new Error(reason + '。' + err.message, { cause: err });
+        }
+      } else {
+        if (limited) throw Error('GitHub API 限流，请稍后检查。未切换发布通道。');
+        if (!response.ok) throw Error(`GitHub API ${response.status}`);
+        const releases = await response.json();
+        if (!Array.isArray(releases)) throw Error('GitHub 发布列表格式无效');
+        state.latest = selectReleaseUpdate(releases, installed(), { channel });
+      }
       state.checkedAt = new Date().toISOString();
       state.phase = state.restartRequired ? 'restart-required' : 'idle';
     } catch (err) {

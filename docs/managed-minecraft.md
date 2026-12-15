@@ -2,9 +2,9 @@
 
 ## 从插件直接启用
 
-使用 Node.js 24。从 [GitHub 预发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.39)下载一体包和校验文件。[安装指南](../README-INSTALL.md)提供 Desktop、Web 与旧版升级步骤。在下载目录运行以下 PowerShell 命令可安装到独立测试 profile。
+使用 Node.js 24。从 [GitHub 预发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.40)下载一体包和校验文件。[安装指南](../README-INSTALL.md)提供 Desktop、Web 与旧版升级步骤。在下载目录运行以下 PowerShell 命令可安装到独立测试 profile。
 
-    $bundle = (Resolve-Path ./jcs130-dsh-minecraft-agent-0.3.0-rc.39.tgz).Path
+    $bundle = (Resolve-Path ./jcs130-dsh-minecraft-agent-0.3.0-rc.40.tgz).Path
     $expected = ((Get-Content -LiteralPath "$bundle.sha256" -Raw).Trim() -split '\s+')[0]
     if ($expected -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -Algorithm SHA256 -LiteralPath $bundle).Hash -ne $expected) { throw 'SHA-256 mismatch' }
     dsh plugin --profile mc353 add "file:$bundle"
@@ -17,7 +17,7 @@
 
 普通源码安装保留原有直调入口，连接页会显示该安装是否包含托管核心。当前一体包内置固定的核心构建，适用于通用 Java 连接。使用专属服务器包的高级配置应选择对应的托管端点。
 
-维护者优先按[核心更新与隔离验收](release-rc39.md)运行 `npm run release:verified -- ../release-rc39`。也可用 Node.js 24 手动构建同类归档。准备 SHA-256 为 `21a4950bdb364f19f8746969c345084201d8efda5c3e8a9fdbea283de7a67302` 的 `agent-mc-world-0.5.7-rc.160-preview.357.tgz`。托管与直连使用同一份核心成品。 [Core preview.357 发布页](https://github.com/jcs130/minecraft-ai-friend/releases/tag/agent-mc-world-v0.5.7-rc.160-preview.357)
+维护者优先按[核心更新与隔离验收](release-rc40.md)运行 `npm run release:verified -- ../release-rc40`。也可用 Node.js 24 手动构建同类归档。准备 SHA-256 为 `21a4950bdb364f19f8746969c345084201d8efda5c3e8a9fdbea283de7a67302` 的 `agent-mc-world-0.5.7-rc.160-preview.357.tgz`。托管与直连使用同一份核心成品。 [Core preview.357 发布页](https://github.com/jcs130/minecraft-ai-friend/releases/tag/agent-mc-world-v0.5.7-rc.160-preview.357)
 
 以下命令在新的源码目录中执行。归档来自固定的 GitHub Release。两份输入都核对 SHA-256 和锁文件 SHA-512。省略第三个参数时复用第一份。两份解包目录都检查控制台文件、1.21.1 和 1.21.11 的浏览器与 mesher 摘要、版本和材质。
 

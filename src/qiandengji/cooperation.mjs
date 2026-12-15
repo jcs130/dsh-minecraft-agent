@@ -1,5 +1,5 @@
-/*! https://github.com/jcs130/cortico-world-qiandengji/blob/84e1c61a5370953dd9ca43fa1d68a1c0cb47546d/integrations/qiandengji/engine/cooperation.ts
-https://github.com/jcs130/cortico-world-qiandengji/blob/84e1c61a5370953dd9ca43fa1d68a1c0cb47546d/integrations/qiandengji/engine/companion-view.ts
+/*! https://github.com/jcs130/cortico-world-qiandengji/blob/c9d792539580fcbbf2ab59cb6b3c6dac932e9e8e/integrations/qiandengji/engine/cooperation.ts
+https://github.com/jcs130/cortico-world-qiandengji/blob/c9d792539580fcbbf2ab59cb6b3c6dac932e9e8e/integrations/qiandengji/engine/companion-view.ts
 MIT License
 
 Copyright (c) 2026 Phantivia
@@ -93,7 +93,16 @@ var TrialIntent = class {
   ruleHint(now) {
     const r = this.freshRule(now);
     if (!r) return;
+    if (r.route === "legacy-online") return "\u672C\u4EBA\u59D4\u6258 contract:" + r.id + " \u7684\u65E7\u8BF4\u660E\u8981\u6C42\u4E24\u540D\u73A9\u5BB6\u5728\u7EBF\u7EC4\u961F\u3002\u5148\u627E\u73A9\u5BB6\u961F\u53CB\u5E76\u6838\u5B9E\u53CC\u65B9\u540C\u53F0\u3002\u4F19\u4F34\u53EF\u540C\u884C\uFF1B\u672C\u6B21\u56DE\u6267\u6CA1\u6709\u5F00\u653E\u4F19\u4F34\u53C2\u6218\u8BA1\u5165\u7684\u51ED\u8BC1\u3002";
     return "\u672C\u4EBA\u59D4\u6258 contract:" + r.id + " \xB7 \u8BD5\u70BC\u7B2C" + r.floor + "\u5C42\u3002" + (r.route === "companion" ? "\u73A9\u5BB6\u540C\u573A\u6216\u4F19\u4F34\u53C2\u6218\u8DEF\u7EBF\u3002\u9009\u4F19\u4F34\u5C31\u5728\u8BE5\u76EE\u6807\u6CE8\u660E\u300C\u4F19\u4F34\u53C2\u6218\u300D\u3002\u7ED1\u5B9A\u4F19\u4F34\u987B\u540C\u5BA4\u5B58\u6D3B\u300132\u683C\u5185\uFF0C\u63A5\u5355\u540E\u672C\u4EBA\u6216\u4F19\u4F34\u6709\u6548\u4F24\u602A\u5E76\u5171\u540C\u6E05\u5C42\u3002\u67E5\u672C\u4EBA\u65E5\u5FD7\u7684 partyProof\u3001trialRoom \u548C\u4EA4\u4ED8\u72B6\u6001\u3002" : r.route === "novice" ? "\u9700\u7B26\u5408\u6761\u4EF6\u7684\u65B0\u4EBA\u73A9\u5BB6\uFF0C\u4F19\u4F34\u4E0D\u80FD\u66FF\u4EE3\u3002" : "\u9700\u73A9\u5BB6\u961F\u53CB\uFF0C\u4F19\u4F34\u4E0D\u80FD\u66FF\u4EE3\u3002");
+  }
+  journalHint(reply, uuid2, now) {
+    const rule = this.freshRule(now);
+    if (!rule || !reply || typeof reply !== "object") return;
+    const page = reply.data;
+    if (reply.ok !== true || !page || page.filter !== "mine" || page.scope !== "self" || page.readOnly !== true || page.subjectUuid !== uuid2 || !Array.isArray(page.items)) return;
+    if (page.items.some((r) => r?.itemId === "contract:" + rule.id && activeTrialContract(r, now)))
+      return this.ruleHint(now);
   }
   key;
   file;
@@ -179,12 +188,31 @@ var TrialIntent = class {
       const allow = code === "teammate_or_companion_combat" && row.companionEligible === true;
       const until = Math.min(at + 12e4, Number(row.expiresAt ?? row.deadlineAt ?? Infinity));
       this.rule = { id: String(row.sourceId), at, until, floor: Number(floor), route: allow ? "companion" : code === "novice_teammate" ? "novice" : "teammate" };
-    } else if (row.state === "active" && Array.isArray(row.missingConditions) && row.missingConditions.some((x) => typeof x === "string" && playerRule(x)))
+    } else if (row.state === "active" && Array.isArray(row.missingConditions) && row.missingConditions.some((x) => typeof x === "string" && playerRule(x))) {
       this.contract(true, at, false, row.missingConditions.some((x) => typeof x === "string" && fromFirst(x)));
+      if (page.filter === "mine" && code === void 0 && row.companionEligible === void 0 && activeTrialContract(row, at)) {
+        for (const line of row.missingConditions) {
+          const legacy = typeof line === "string" && /伙伴组队[（(]需[两二2]人都在线[）)].{0,18}通关试炼塔?第\s*(\d{1,3})\s*层/u.exec(line);
+          if (legacy && Number(legacy[1]) > 0) {
+            this.rule = {
+              id: String(row.sourceId),
+              at,
+              until: Math.min(at + 12e4, Number(row.expiresAt ?? row.deadlineAt ?? Infinity)),
+              floor: Number(legacy[1]),
+              route: "legacy-online"
+            };
+            break;
+          }
+        }
+      }
+    }
   }
   /** Only for a resolved companion addressee. A companion can participate
    * without being a player. Do not restrict ordinary invitations to play. */
   playerSeatIssue(text, now) {
+    const rule = this.freshRule(now);
+    if (rule && rule.route !== "companion" && /委托/u.test(text) && /试炼/u.test(text) && /(?:需要|要|需|缺|差)\s*[两二2]个?人(?:组队|一起|都在线|通关)/u.test(text) && /(?:一起去吗|你.{0,5}有空吗|快过来一起开|能.{0,3}过来吗|你来补)/u.test(text) && !/(?:叫|问|帮忙|联系|陪|观战|跟随|护卫|不用|不用来|别来|不必|无需)/u.test(text))
+      return "\u672A\u53D1\u9001\u3002" + this.ruleHint(now);
     if (!/入队|进队|加入.*队伍|队友|玩家/u.test(text)) return;
     if (/帮我(?:叫|问|邀|联系)|不用(?:再)?入队|不必(?:再)?入队|无需(?:再)?入队/u.test(text)) return;
     const orders = /(?:^|[，,！!。；;\s])(?:你|请你?|麻烦你?|快点?|赶紧|现在|先|再|可以|能不能|来|赶快){0,3}(?:入队|进队|加入(?:我的?|这个)?队伍)(?:[了吧呀啊呢嘛吗哦啦~～！!，,。？?\s]|$)/u;
@@ -449,6 +477,14 @@ var names = /* @__PURE__ */ new Map([
   ["maidName", "companionName"],
   ["maidUuid", "companionUuid"]
 ]);
+function brainLabels(value) {
+  if (!record(value)) return value;
+  const out = { ...value };
+  if (typeof out.meaning === "string" && out.meaning.includes("\u8FD0\u884C\u65B9\u5F0F\u4E0E\u6A21\u578B\u5206\u522B\u663E\u793A"))
+    out.meaning = out.meaning.replace("\u539F\u751F\u5973\u4EC6\u6267\u884C", "\u539F\u751F\u4F19\u4F34\u6267\u884C");
+  if (Array.isArray(out.choices)) out.choices = out.choices.map((x) => record(x) && x.label === "\u539F\u751F\u5973\u4EC6 AI\uFF08\u4FDD\u7559\u539F\u6A21\u578B\uFF09" ? { ...x, label: "\u539F\u751F\u4F19\u4F34 AI\uFF08\u4FDD\u7559\u539F\u6A21\u578B\uFF09" } : x);
+  return out;
+}
 function companionFields(value) {
   if (Array.isArray(value)) return value.map(companionFields);
   if (value === null || typeof value !== "object") return value;
@@ -457,7 +493,7 @@ function companionFields(value) {
   for (const [key, raw] of Object.entries(record2)) {
     const visible = names.get(key) ?? key;
     if (visible === key && Object.hasOwn(out, visible)) continue;
-    out[visible] = companionFields(raw);
+    out[visible] = companionFields(key === "brain" ? brainLabels(raw) : raw);
   }
   return out;
 }
@@ -473,14 +509,48 @@ function census(data) {
   } else next.presentCompanions = legacy;
   return next;
 }
-function censusLine(line) {
-  if (!line.includes("presentMaidAgents")) return line;
-  const match = /^((?:\[MC (?:系统|插件)\] )?MC_(?:TRIAL|SITE_DUNGEON)_STATE )(\{[^\r\n]*\})$/u.exec(line);
+function rosterView(data) {
+  let out = data;
+  for (const key of ["roster", "memberDetails"]) {
+    const rows = data[key];
+    if (!Array.isArray(rows)) continue;
+    let changed = false;
+    const view = rows.map((row) => {
+      if (!record(row) || !record(row.companion) || !Object.hasOwn(row.companion, "maidId")) return row;
+      const { maidId, ...companion } = row.companion;
+      changed = true;
+      if (Object.hasOwn(companion, "companionId") && companion.companionId !== maidId) {
+        delete companion.companionId;
+        return { ...row, companion: { ...companion, identityConflict: true } };
+      }
+      return { ...row, companion: { companionId: maidId, ...companion } };
+    });
+    if (changed) out = { ...out, [key]: view };
+  }
+  return out;
+}
+function displayState(data) {
+  return rosterView(census(data));
+}
+function companionNotice(line) {
+  const match = /^(\[MC (?:系统|插件)\] )\[女仆·(恢复|死亡)\] ([^\r\n]{1,96} (?:已再次确认原UUID存活；观察于|已发生本次死亡。位置：)[^\r\n]*)$/u.exec(line);
   if (!match) return line;
+  const body = match[3].replace(
+    /(当前状态用 |查询 )\/qdmaid context ([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?= 查询|；)/iu,
+    '$1mc_companions {"action":"context","companionId":"$2"}'
+  );
+  return match[1] + "[\u4F19\u4F34\xB7" + match[2] + "] " + body;
+}
+function censusLine(line) {
+  if (!line.includes("presentMaidAgents") && !line.includes('"maidId"')) return line;
+  const head = /^(?:\[MC (?:系统|插件)\] )?MC_(?:TRIAL|SITE_DUNGEON|PARTY)_STATE /u.exec(line)?.[0];
+  if (!head) return line;
+  const tail = line.endsWith("\u27E9") ? line.indexOf(" \u27E8\u70B9\u51FB", head.length) : -1;
   try {
-    const row = JSON.parse(match[2]);
-    const displayed = census(row);
-    return displayed === row ? line : match[1] + JSON.stringify(displayed);
+    const row = JSON.parse(line.slice(head.length, tail < 0 ? void 0 : tail));
+    if (!record(row)) return line;
+    const shown = displayState(row);
+    return shown === row ? line : head + JSON.stringify(shown) + (tail < 0 ? "" : line.slice(tail));
   } catch {
     return line;
   }
@@ -488,15 +558,17 @@ function censusLine(line) {
 var record = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 function presentCensus(text, receipt) {
   const reply = receipt.reply;
-  if (!["trial.status", "dungeon.status"].includes(String(receipt.query)) || receipt.phase !== "replied" || !record(reply) || !record(reply.data) || !Object.hasOwn(reply.data, "presentMaidAgents")) return;
-  const visible = { ...reply, data: census(reply.data), ...typeof reply.text === "string" && !reply.textTruncated ? { text: censusLine(reply.text) } : {} };
+  if (!["trial.status", "dungeon.status", "party.status"].includes(String(receipt.query)) || receipt.phase !== "replied" || !record(reply) || !record(reply.data)) return;
+  const state = displayState(reply.data);
+  if (state === reply.data) return;
+  const visible = { ...reply, data: state, ...typeof reply.text === "string" && !reply.textTruncated ? { text: censusLine(reply.text) } : {} };
   const data = { ...receipt, reply: visible };
   const split = text.indexOf("\n");
   if (split < 0) return { text, data };
   try {
     const parsed = JSON.parse(text.slice(split + 1));
     if (parsed.requestId === receipt.requestId && parsed.query === receipt.query && record(parsed.reply) && record(parsed.reply.data)) {
-      parsed.reply.data = census(parsed.reply.data);
+      parsed.reply.data = displayState(parsed.reply.data);
       if (typeof parsed.reply.text === "string" && !parsed.reply.textTruncated) parsed.reply.text = censusLine(parsed.reply.text);
       return { text: text.slice(0, split + 1) + JSON.stringify(parsed), data };
     }
@@ -506,7 +578,9 @@ function presentCensus(text, receipt) {
 }
 export {
   Cooperation,
+  censusLine,
   companionFields,
+  companionNotice,
   companionTerminology,
   presentCensus
 };
