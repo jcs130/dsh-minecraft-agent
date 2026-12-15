@@ -454,6 +454,7 @@ export function watchGameDispatch(ctx, { sessionId, tools, scope, threshold = 3 
 export class AutonomousContinuation {
   constructor({ config, read = () => null, write = () => {}, now = Date.now }) {
     this.policy = autonomyPolicy(config); this.write = write; this.now = now;
+    this.presetObjective = config.playStyle === 'server' ? config.goal?.trim() : undefined;
     this.managedId = null; this.hold = null; this.turn = null; this.steps = 0;
     this.stats = { extendedWindows: 0, resumedWindows: 0, yields: 0, rests: 0 };
     const saved = read();
@@ -468,6 +469,7 @@ export class AutonomousContinuation {
   save() { this.write({ schema: 'dsh-mc-continuation/v1', goalId: this.managedId, hold: this.hold, stats: this.stats }); }
   bind(goal) {
     if (!this.policy.continuous || !goal) return;
+    if (this.presetObjective && goal.objective?.trim() !== this.presetObjective) return;
     if (this.managedId !== goal.id) { this.managedId = goal.id; this.hold = null; this.turn = null; this.steps = 0; this.save(); }
   }
   /** Only call with this exact agent's native GoalService view. Native arming
@@ -479,7 +481,8 @@ export class AutonomousContinuation {
       this.hold.notBefore = this.now(); this.save();
     }
   }
-  owns(goal) { return this.policy.continuous && !!goal && goal.id === this.managedId; }
+  owns(goal) { return this.policy.continuous && !!goal && goal.id === this.managedId &&
+    (!this.presetObjective || goal.objective?.trim() === this.presetObjective); }
   rest(reason, { goals, agent }, delay) {
     const goal = goals.get(agent);
     if (!this.owns(goal) || goal.phase !== 'active' || goal.activation !== 'armed') return false;

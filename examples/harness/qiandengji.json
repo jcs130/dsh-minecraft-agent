@@ -1,6 +1,7 @@
 {
   "name": "My existing Agent",
   "enabled": false,
+  "playStyle": "server",
   "startPaused": true,
   "dataDir": "./private/qiandengji-agent",
   "personaFile": "./private/persona.md",
@@ -18,5 +19,5 @@
   "minecraft": {
     "viewerPort": 17852
   },
-  "tools": {"profile": "lean"}
+  "tools": {"profile": "full"}
 }

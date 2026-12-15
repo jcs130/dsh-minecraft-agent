@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { nativeMcpOutcomeDecision } from './native-mcp-outcome.mjs';
+import { ChatGuard } from './harness-budget.mjs';
 
 export const PROTOCOL = 'agent-mc/v1';
 export const observationTool = name => /_(?:observe|scout|visual|risk)$/.test(name);
@@ -274,7 +275,7 @@ export class HarnessBridge {
             ...(this.decisionId ? { decisionId: this.decisionId } : {}) } } : {}) } },
       }, undefined, { signal: exec.signal, timeout: 120000 });
     } catch (error) {
-      if (!bodyWrite || exec.signal?.aborted) throw error;
+      if (exec.signal?.aborted || (!bodyWrite && !ChatGuard.publicLines(name, args).length)) throw error;
       // A lost acknowledgement only establishes uncertainty. Preserve the RPC ID for a read.
       const text = 'No MCP acknowledgement. Inspect the original request ' + requestId + ' before any other write. Do not retry.';
       return { isError: true, content: [{ type: 'text', text }],
@@ -299,8 +300,8 @@ export class HarnessBridge {
  * Keep a concluding receipt intact: DSH rc.2 drops conclusion on its error arm.
  * Other MCP errors must enter the native error arm, retaining the full receipt.
  */
-export async function mcpResultDecision(exec, result, next) {
-  return nativeMcpOutcomeDecision(exec,result,next,()=>renderReceipt(result.value));
+export async function mcpResultDecision(exec, result, next, queryOptions) {
+  return nativeMcpOutcomeDecision(exec,result,next,()=>renderQueryReceipt(exec.name,result.value,queryOptions) ?? renderReceipt(result.value));
 }
 
 /** DSH binds the explicit request options on both session creation and resumption. */
@@ -359,6 +360,113 @@ export function normalizeUsage(usage) {
   if (Number.isSafeInteger(usage.cacheReadTokens)) out.cachedTokens = usage.cacheReadTokens;
   if (Number.isSafeInteger(usage.reasoningTokens)) out.reasoningTokens = usage.reasoningTokens;
   return out;
+}
+
+// Both supported SDKs retain the full structured receipt even for an offset
+// read. Only the last JSON line of the SDK text contains the requested page.
+function queryPage(text, data, receiptTool) {
+  if (typeof text !== 'string' || data.phase !== 'replied' || !data.requestId) return;
+  let page;
+  try { page = JSON.parse(text.slice(text.lastIndexOf('\n') + 1)); } catch { return; }
+  const view = page?.receiptView, next = page?.next_safe_read;
+  if (!view || page.requestId !== data.requestId || page.query !== data.query || page.phase !== data.phase ||
+      ![view.offset, view.returned, view.total].every(Number.isSafeInteger) || view.offset < 0 || view.returned <= 0 ||
+      view.offset + view.returned > view.total || view.hasMore !== (view.offset + view.returned < view.total)) return;
+  if (view.hasMore && (next?.tool !== receiptTool || next.arguments?.requestId !== data.requestId ||
+      next.arguments?.offset !== view.offset + view.returned)) return;
+  const out = { ...data, receiptView: view };
+  if (view.hasMore) out.next_safe_read = next;
+  if (view.unit === 'items') {
+    const original = data.reply?.data;
+    if (!Array.isArray(original?.items) || original.items.length !== view.total) return;
+    const items = original.items.slice(view.offset, view.offset + view.returned);
+    out.reply = { ...data.reply, data: { ...original, items } };
+  } else if (view.unit === 'utf16' && typeof page.jsonChunk === 'string' && page.jsonChunk.length === view.returned) {
+    delete out.reply;
+    out.jsonChunk = page.jsonChunk;
+  } else return;
+  return out;
+}
+
+/** A model-only view. Server query IDs and MCP control IDs belong to different
+ * protocols. Never use a control ID as a fallback, or create a new query here. */
+export function renderQueryReceipt(name, value, { budgetChars = 1500, save } = {}) {
+  const prefix = /^(mc|mymc)_query(?:_receipt)?$/.exec(name)?.[1];
+  const s = value?.structuredContent, source = s?.data;
+  if (!prefix || !source || typeof source !== 'object' || Array.isArray(source)) return null;
+  const tool = prefix + '_query_receipt';
+  const { requestId, phase, query, reply, ...rest } = source;
+  const data = { requestId, phase, query, ...rest };
+  if (reply?.data !== undefined) {
+    // The same result often occurs three times. Keep typed values and flags.
+    const { text: _raw, ...typed } = reply;
+    data.reply = typed;
+  } else if (reply !== undefined) data.reply = reply;
+  const page = queryPage(s.text, data, tool);
+  const guidance = source.found === false ? '原查询未找到，结果未知，不重发。'
+    : source.busy ? '另一个查询仍在等待，本次未发送。只按 next_safe_read 读取原回执。'
+    : phase === 'sent' ? '已发送，尚未收到回复。只按 next_safe_read 读取原回执，不重发。'
+    : phase === 'replied' ? '服务器已回复，直接使用本页结果。仅需更多内容时按 next_safe_read 续读，不重发查询。'
+    : source.outcomeUnknown || phase ? '结果未知，不重发查询。'
+    : Array.isArray(source.queries) ? '可用查询列表。' : '核对原工具回执，勿重发未知查询。';
+  const base = { guidance: guidance + (requestId && source.found !== false
+      ? ' 查询编号只取 data.requestId，control.requestId 仅用于宿主归档。'
+      : ' 无已确认的查询编号。勿用宿主控制号读取查询回执。'),
+    ...(s.hostNotice ? { hostNotice: s.hostNotice } : {}), failed: s.failed, control: s.control,
+    ...(value.isError ? { isError: true } : {}) };
+  const render = (current, extra) => JSON.stringify({ data: current, ...extra, ...base });
+  const blocks = text => [{ type: 'text', text }, ...(value.content ?? []).filter(b => b.type !== 'text')];
+  const full = render(data, !phase && !source.queries ? { text: s.text } : undefined);
+  if (!page?.receiptView.offset && full.length <= budgetChars) return blocks(full);
+  const current = page ?? data;
+  const visible = page ? render(page) : full;
+  // An SDK offset skips the whole page. Never advertise it after dropping rows.
+  if (visible.length <= budgetChars || !save) return blocks(visible);
+  const archived = JSON.stringify(current);
+  const handle = save(archived);
+  const extra = { projection: { truncated: true, originalChars: archived.length,
+    note: '摘要省略了部分内容。按 next_safe_read 从头读本页完整 JSON，再跟随原页内的后续读取。' },
+    next_safe_read: { tool: prefix + '_read_text', arguments: { handle, offset: 0 } } };
+  const summary = { requestId, phase, query, outcomeUnknown: source.outcomeUnknown, busy: source.busy,
+    found: source.found, goal_completed: source.goal_completed, reason: source.reason };
+  // A single enormous row switches the SDK to UTF-16 chunks. On the first
+  // chunk we can still summarize typed fields from the full trusted data.
+  const preview = current.reply ?? (current.receiptView?.offset === 0 ? data.reply : undefined);
+  const body = preview?.data;
+  if (preview) {
+    const { ok, dataTruncated, textTruncated } = preview;
+    summary.reply = { ok, dataTruncated, textTruncated };
+    if (body && typeof body === 'object' && !Array.isArray(body)) {
+      const { items, ...fields } = body;
+      summary.reply.data = fields;
+      if (render(summary, extra).length > budgetChars) summary.reply.data = { counts: body.counts };
+      if (Array.isArray(items)) {
+        extra.projection.pageItems = items.length;
+        const shown = summary.reply.data.items = [];
+        for (const item of items) {
+          shown.push(item);
+          if (render(summary, extra).length > budgetChars) { shown.pop(); break; }
+        }
+        if (!shown.length && items.length) {
+          if (items[0] && typeof items[0] === 'object' && !Array.isArray(items[0])) {
+            extra.projection.partialFirstItem = true;
+            const row = Object.create(null);
+            shown.push(row);
+            for (const [key, field] of Object.entries(items[0])) {
+              if (typeof field === 'object' || typeof field === 'string' && field.length > 160) continue;
+              row[key] = field;
+              if (render(summary, extra).length > budgetChars) delete row[key];
+            }
+            if (!Object.keys(row).length) shown.pop();
+          }
+          if (!shown.length) delete summary.reply.data.items;
+        }
+      }
+    }
+  }
+  if (Array.isArray(source.queries)) summary.queries = source.queries.map(q => ({ id: q.id }));
+  if (render(summary, extra).length > budgetChars) { delete summary.queries; delete summary.reason; }
+  return blocks(render(summary, extra));
 }
 
 /** Store the full MCP result; show each receipt once in the model's tool result. */

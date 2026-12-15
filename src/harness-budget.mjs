@@ -52,6 +52,24 @@ export function selectTools(specs, toolConfig = {}) {
   });
 }
 
+/** Only pass the owner's opt-in to a supporting SDK. It owns the live
+ * opportunity, identity checks, expiry, deduplication and model guidance. */
+export function companionOptions(config, coreClient) {
+  const peers = config.autonomy?.companions;
+  if (config.autonomy?.mode !== 'continuous' || peers === undefined ||
+      typeof coreClient.companionTurn !== 'function') return {};
+  if (!Array.isArray(peers) || peers.some(name => typeof name !== 'string' || !name || /[\s\x00-\x1f*]/u.test(name)))
+    throw Error('autonomy.companions must be an array of explicit account names');
+  if (!peers.length) return {};
+  const prefix = config.serverPack === 'qiandengji' ? 'mymc' : 'mc';
+  const selected = tool => selectTools([{ name: prefix + '_' + tool }], config.tools).length > 0;
+  const canSpeak = selected('chat') && config.minecraft?.serverSafety?.publicChat !== false;
+  const canWalk = selected('do');
+  return canSpeak || canWalk
+    ? { companions: { allowedPeers: [...new Set(peers)], canSpeak, canWalk, range: 6 } }
+    : {};
+}
+
 /** Cut prose at a sentence boundary; the full text stays available via the core's *_tool_help. */
 export function condense(text, max) {
   if (typeof text !== 'string' || text.length <= max) return text;
@@ -175,6 +193,21 @@ export class ChatGuard {
   }
   /** The checked call was rejected (e.g. invalid arguments): nothing was said, so restore the budget. */
   refund() { if (this.undo) Object.assign(this, this.undo); this.undo = null; }
+  /** Only the SDK can establish that a public line never reached dispatch.
+   * A transport exception, cancellation or generic MCP error is inconclusive. */
+  async dispatch(name, args, invoke) {
+    const refusal = this.check(name, args);
+    if (refusal) return { isError: true, content: [{ type: 'text', text: refusal }],
+      structuredContent: { text: refusal, chatLimited: true } };
+    const reservation = this.undo;
+    try {
+      const result = await invoke();
+      const receipt = result?.structuredContent?.meta?.chatDelivery;
+      if (reservation && this.undo === reservation && receipt?.protocol === 'agent-mc/chat-delivery/v1'
+          && receipt.status === 'rejected' && receipt.dispatchStarted === false) this.refund();
+      return result;
+    } finally { if (this.undo === reservation) this.undo = null; }
+  }
   takeGoodbye() {
     if (!this.goodbye || this.max > 0 && this.sent >= this.max) return null;
     this.sent++; const text = this.goodbye; this.goodbye = null; return text;
