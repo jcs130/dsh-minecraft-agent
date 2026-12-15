@@ -1,12 +1,12 @@
 # DSH Minecraft Agent
 
-**[0.3.0-rc.37 GitHub 预发布](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.37)** · [下载一体包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.37/jcs130-dsh-minecraft-agent-0.3.0-rc.37.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.37/jcs130-dsh-minecraft-agent-0.3.0-rc.37.tgz.sha256)
+**[0.3.0-rc.38 GitHub 预发布](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.38)** · [下载一体包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.38/jcs130-dsh-minecraft-agent-0.3.0-rc.38.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.38/jcs130-dsh-minecraft-agent-0.3.0-rc.38.tgz.sha256)
 
-Node.js 24。直连与托管均使用 `agent-mc-world@0.5.7-rc.160-preview.353`，内含 Viewer 和 Web Console。使用 rc.34、rc.35 或 rc.36 时，先停止游戏，再从「DSH 插件」检查预发布更新。升级后入口为「版本更新」。遇到 GitHub API 限流时可以[直接安装一体包](README-INSTALL.md)。npm 仍为旧版。参见[模型与 Harness² 配置](docs/harness2.md)和[发布前验收](docs/verification-353/README.md)。
+Node.js 24。直连与托管均使用 `agent-mc-world@0.5.7-rc.160-preview.353`，内含 Viewer 和 Web Console。升级前先停止游戏。rc.37 在「版本更新」中检查预发布更新，rc.34 至 rc.36 的入口在「DSH 插件」。遇到 GitHub API 限流时可以[直接安装一体包](README-INSTALL.md)。npm 仍为旧版。参见[模型与 Harness² 配置](docs/harness2.md)和[发布前验收](docs/verification-353/README.md)。
 
 ## 开始游戏
 
-以下默认玩法适用于 rc.38 候选。rc.37 及更早版本升级后保留现有账号的选择。
+以下默认玩法适用于 rc.38。rc.37 及更早版本升级后保留现有账号的选择。
 
 1. 在 DSH 选好主模型，打开侧栏 **Minecraft → 连接与目标**，填服务器地址、登录方式和游戏账号。新账号默认选择「自主游玩」，启用完整工具、持续运行和空闲唤醒。
 2. 点 **保存并开始游戏**，等到显示 **游戏已连接**，角色会根据现有进度主动行动，无需每轮输入。只想先填资料就点 **仅保存配置**。
