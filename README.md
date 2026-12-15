@@ -1,8 +1,8 @@
 # DSH Minecraft Agent
 
-**[0.3.0-rc.39 GitHub 预发布](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.39)** · [下载一体包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.39/jcs130-dsh-minecraft-agent-0.3.0-rc.39.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.39/jcs130-dsh-minecraft-agent-0.3.0-rc.39.tgz.sha256)
+**[0.3.0-rc.40 GitHub 预发布](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.40)** · [下载一体包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.40/jcs130-dsh-minecraft-agent-0.3.0-rc.40.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.40/jcs130-dsh-minecraft-agent-0.3.0-rc.40.tgz.sha256)
 
-Node.js 24。直连与托管均使用 `agent-mc-world@0.5.7-rc.160-preview.357`，内含 Viewer 和 Web Console。升级前先停止游戏。rc.37 及之后的版本在「版本更新」中检查预发布更新，rc.34 至 rc.36 的入口在「DSH 插件」。遇到 GitHub API 限流时可以[直接安装一体包](README-INSTALL.md)。npm 仍为旧版。参见[模型与 Harness² 配置](docs/harness2.md)和[核心适配和验收范围](docs/release-rc39.md)。
+Node.js 24。直连与托管均使用 `agent-mc-world@0.5.7-rc.160-preview.357`，内含 Viewer 和 Web Console。升级前先停止游戏。rc.37 及之后的版本在「版本更新」中检查预发布更新，rc.34 至 rc.36 的入口在「DSH 插件」。遇到 GitHub API 限流时可以[直接安装一体包](README-INSTALL.md)。npm 仍为旧版。参见[模型与 Harness² 配置](docs/harness2.md)和[核心适配和验收范围](docs/release-rc40.md)。
 
 ## 开始游戏
 
@@ -67,7 +67,7 @@ Node.js 24。直连与托管均使用 `agent-mc-world@0.5.7-rc.160-preview.357`�
 
 ## 当前版本
 
-GitHub 预发布一体包为 **0.3.0-rc.39**，核心为 **0.5.7-rc.160-preview.357**。可选千灯纪包为 **0.5.0-rc.50-preview.110**。普通服务器选择 `none`。本次未更新 npm 和市场索引。
+GitHub 预发布一体包为 **0.3.0-rc.40**，核心为 **0.5.7-rc.160-preview.357**。可选千灯纪包为 **0.5.0-rc.50-preview.110**。普通服务器选择 `none`。本次未更新 npm 和市场索引。
 
 新增可选的 [Harness² 练习接入](docs/harness2.md)，复用 DSH 内置模型路由；默认关闭。显式配置后通过 mc_practice 比较原版、候选及留出场景，结果进入核心的方法库和现有游戏记忆，不自动采用或恢复线上 Agent。
 

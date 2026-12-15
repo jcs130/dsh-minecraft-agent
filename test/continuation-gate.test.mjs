@@ -24,7 +24,7 @@ function fixture() {
   const advice = new CoreGoalAdvice({});
   const tick = (eventWake = false, flush = async () => {}) => continuation.tick({ agent, goals, flush,
     ready: continuationGate({ sessionId, read: () => frame, advice, eventWake }) });
-  return { goal, frame, execution, agent, agents, advice, calls, tick, continuation };
+  return { goal, frame, execution, agent, agents, advice, goals, calls, tick, continuation };
 }
 
 test('native continuation cannot race an event or outstanding work even with idle wake off', async () => {
@@ -124,4 +124,144 @@ test('queued human input, wrong owner, pause, work or another restored context c
   const f = held();
   assert.equal(await f.tick(false, async () => f.agent.inbox.nextStep.push({role:'user'})), false);
   assert.deepEqual(f.calls, ['edit']);
+});
+
+
+function injuryHold(noticeAt){
+  const f=fixture(), {goal,frame,advice,continuation,goals,agent}=f
+  const nowMs=frame.nowMs=Date.now()
+  const facts=frame.facts={
+    world:{key:'test:realm'},
+    decisionStability:{sampledAtMs:nowMs,health:5,food:10,identity:['me','world'],guards:{},
+      route:{generation:1,waiting:[],fighting:false,windowOpen:false,cursorOccupied:false,hold:null,task:null,environment:null,risks:['low-health']}},
+    decision:{sampledAtMs:nowMs,state:{health:5,food:10,connection:{ready:true},constraints:{body:null},action:{fighting:false,queued:0,task:null}}},
+    liveQueue:{observedAt:nowMs,running:null,hold:null,waiting:[]},
+    performanceActivity:{mode:'busy',observedAt:nowMs,scopeId:'scope'}
+  }
+  const rest=()=>{
+    goal.activation='armed'
+    frame.ownedHold=null
+    advice.sample(frame,{endTurn:true})
+    continuation.rest('noop',{goals,agent},60000)
+    frame.ownedHold=continuation.hold
+  }
+  rest()
+  const cycle=(flush=async()=>{},eventWake=false)=>continuation.tick({agent,goals,flush,
+    ready:continuationGate({sessionId:agent.id,read:()=>frame,advice,eventWake}),
+    reviewWindow:()=>advice.reviewWindow(frame,noticeAt)})
+  return {...f,cycle,facts,rest}
+}
+
+test('fresh low health after the last damage event shortens one owned rest without an idle cue', async()=>{
+  const f=injuryHold()
+  assert.equal(f.advice.idleBlocked(f.frame),true)
+  assert.equal(await f.cycle(undefined,true),false)
+  assert.equal(await f.cycle(),true)
+  assert.deepEqual(f.calls,['edit','resume'])
+  assert.equal(f.advice.capabilities().recoveryResumes,1)
+  f.rest()
+  assert.equal(await f.cycle(),false)
+  f.facts.performanceActivity.mode='idle'
+  f.facts.decisionStability.route.risks=[]
+  f.facts.decision.state.health=f.facts.decisionStability.health=19
+  f.advice.sample(f.frame)
+  assert.equal(await f.cycle(),false)
+  f.facts.performanceActivity.mode='busy'
+  f.facts.decisionStability.route.risks=['low-health']
+  f.facts.decision.state.health=f.facts.decisionStability.health=7
+  assert.equal(await f.cycle(),true)
+  assert.equal(f.advice.capabilities().recoveryResumes,2)
+})
+test('an unattended recovery review cannot resume stale or manually suspended work', async()=>{
+  for(const change of [
+    f=>f.frame.blocked=true,f=>f.frame.ready=false,f=>f.agent.status='running',
+    f=>f.execution.pendingCalls=1,f=>f.execution.detachedCount=1,f=>f.facts.decisionStability.guards.nativePending=true,
+    f=>f.facts.decisionStability.route.fighting=true,f=>f.facts.decisionStability.route.environment='lava',
+    f=>f.facts.decisionStability.route.risks=[],f=>f.facts.decisionStability.health=0,
+    f=>f.facts.decision.state.health=20,f=>f.facts.decision.sampledAtMs-=3501,
+    f=>f.facts.decisionStability.route.windowOpen=true,f=>f.facts.liveQueue.running={id:7},
+    f=>f.facts.decision.state.constraints.body='hold', f=>f.facts.world.key='test:other', f=>f.execution.generation++,
+    f=>f.execution.latestTerminal={phase:'unknown'}, f=>f.continuation.hold.reason='step-window',
+    f=>f.frame.injected=true, f=>f.goal.revision++, f=>f.continuation.suspend(), f=>f.frame.barrier=true
+  ]){
+    const f=injuryHold()
+    change(f)
+    assert.equal(await f.cycle(),false,String(change))
+    assert.equal(f.advice.capabilities().recoveryResumes,0)
+  }
+  for (const change of [f=>f.facts.liveQueue.hold={}, f=>f.goal.revision++,f=>f.facts.world.key='test:other',f=>f.continuation.suspend()]){
+    const f=injuryHold()
+    assert.equal(await f.cycle(async()=>change(f)),false)
+    assert.deepEqual(f.calls,['edit'])
+    assert.equal(f.advice.capabilities().recoveryResumes,0)
+  }
+})
+
+
+test('a time-limited pack notice can shorten an owned rest once, never during an unsafe turn',async()=>{
+  const read=(v,now)=>v.at<=now && now-v.at<3500?v.noticeAt:undefined
+  const set=(f,at=f.frame.nowMs-20000)=>{
+    const {facts}=f
+    facts.performanceActivity.mode='idle'
+    facts.decisionStability.route.risks=[]
+    facts.decision.state.health=facts.decisionStability.health=20
+    facts.partyOpportunity={at:f.frame.nowMs,noticeAt:at}
+  }
+  const f=injuryHold(read)
+  set(f)
+  assert(await f.cycle())
+  assert.equal(f.advice.capabilities().noticeResumes,1)
+  f.rest()
+  assert(!await f.cycle())
+  f.facts.partyOpportunity.noticeAt+=10000
+  assert(!await f.cycle())
+  for (const change of [
+    f=>f.frame.ready=false, f=>f.facts.partyOpportunity.at-=4000,
+    f=>f.facts.partyOpportunity.noticeAt=f.frame.nowMs-60000,
+    f=>f.facts.performanceActivity.mode='busy', f=>f.facts.decisionStability.route.fighting=true,
+    f=>f.facts.decisionStability.route.windowOpen=true, f=>f.facts.liveQueue.running={id:12},
+    f=>f.facts.decision.state.food=f.facts.decisionStability.food=6,
+    f=>f.execution.pendingCalls=1, f=>f.agent.inbox.nextTurn.push({}), f=>f.continuation.suspend()
+  ]){
+    const g=injuryHold(read);set(g);change(g)
+    assert.equal(await g.cycle(),false,String(change))
+  }
+  const g=injuryHold(read);set(g)
+  assert(!await g.cycle(async()=>g.facts.partyOpportunity.noticeAt++))
+  assert.deepEqual(g.calls,['edit'])
+  const ordinary=injuryHold();set(ordinary)
+  assert(!await ordinary.cycle())
+})
+
+
+import {observedShore} from '../src/harness-autonomy.mjs';
+test('a fresh nearby SDK bank is only a current-body reference; projection cannot create a trip',()=>{
+ const now=1_800_000_000_000
+ const f={ready:true,nowMs:now,execution:{phase:'started',activeCount:0,detachedCount:0,pendingCalls:0,pendingTactics:0},
+   facts:{world:{key:'minecraft:overworld'},decisionStability:{identity:['one','self'],guards:{},sampledAtMs:now,route:{
+     fighting:false,surfaceWater:true,windowOpen:false,cursorOccupied:false,footing:{kind:'fluid',block:'water',grounded:false},
+     risks:['visible-hostile-species-not-attack-intent']}},
+     decision:{state:{connection:{ready:true},constraints:{body:null,grounded:false},danger:{water:false}}},
+     liveQueue:{observedAt:now,running:null,hold:null,waiting:[]},performanceActivity:{mode:'busy',observedAt:now},
+     options:{schema:'minecraft-options/v1',context:{sampledAt:new Date(now-40).toISOString(),backend:'mineflayer',
+       inWater:true,headInWater:false,travelling:false,currentVehicle:null,bodyTask:null,bodyRestriction:null,
+       confirmedShore:{source:'nearby-observed',at:[3,61,10],distanceBlocks:9}}}}}
+ const first=observedShore(f)
+ assert.deepEqual(first,{worldKey:'minecraft:overworld',at:[3,61,10],distanceBlocks:9,observedAt:now-40})
+ first.at[0]=777
+ assert.deepEqual(f.facts.options.context.confirmedShore.at,[3,61,10])
+ for(const change of [
+   t=>t.injected=true,t=>t.ready=false,t=>t.barrier=true,t=>t.execution.activeCount=1,t=>t.nowMs+=4000,
+   (t,d)=>d.route.fighting=true,(t,d)=>d.route.hold='pending',(t,d)=>d.route.goalOwner='goal',
+   (t,d)=>d.route.windowOpen=true,(t,d)=>d.guards.nativePending=true,t=>t.facts.world.key='*',
+   (t,d,c)=>c.sampledAt=new Date(now-700).toISOString(),(t,d,c)=>c.headInWater=true,
+   (t,d,c)=>c.confirmedShore.source='chat',(t,d,c)=>c.confirmedShore.at[0]='3',
+   (t,d,c)=>c.confirmedShore.distanceBlocks=100,(t,d,c)=>c.bodyTask='active',
+   (t,d)=>d.route.footing.block='lava',(t,d)=>d.route.footing.grounded=true,
+   (t,d,c)=>c.currentVehicle='boat',(t,d,c)=>c.backend='unrecognized'
+ ]){
+   const t=structuredClone(f)
+   change(t,t.facts.decisionStability,t.facts.options.context)
+   assert.equal(observedShore(t),undefined,String(change))
+ }
 });

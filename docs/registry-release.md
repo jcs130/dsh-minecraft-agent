@@ -1,8 +1,8 @@
 # Registry 分发记录
 
-## rc.39 GitHub 预发布
+## rc.40 GitHub 预发布
 
-[发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.39) · [安装及升级](../README-INSTALL.md) · [SDK 功能与打包校验](release-rc39.md)
+[发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.40) · [安装及升级](../README-INSTALL.md) · [SDK 功能与打包校验](release-rc40.md)
 
 GitHub 的「包含预览版」通道提供一体包。npm 仍保留旧版。
 

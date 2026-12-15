@@ -1,6 +1,6 @@
 # DSH Minecraft Agent
 
-**[0.3.0-rc.39 GitHub prerelease](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.39)** · [Download the managed bundle](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.39/jcs130-dsh-minecraft-agent-0.3.0-rc.39.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.39/jcs130-dsh-minecraft-agent-0.3.0-rc.39.tgz.sha256)
+**[0.3.0-rc.40 GitHub prerelease](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.40)** · [Download the managed bundle](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.40/jcs130-dsh-minecraft-agent-0.3.0-rc.40.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.40/jcs130-dsh-minecraft-agent-0.3.0-rc.40.tgz.sha256)
 
 Use Node.js 24. Both SDK paths use `agent-mc-world@0.5.7-rc.160-preview.357` with Viewer and Web Console. Stop the game and select prereleases in Version updates on rc.37 or newer. On rc.34 through rc.36, stop the game and check for prereleases in the DSH plugin settings, or install the verified bundle directly if GitHub rate-limits the check. See [installation](README-INSTALL.md) and [separate model settings](docs/harness2.md). The npm package remains on an older version.
 

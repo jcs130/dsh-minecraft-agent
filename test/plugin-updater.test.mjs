@@ -263,3 +263,106 @@ test('missing checksum, failed teardown and wrong installed version fail closed,
   assert.equal((await updater.install()).updateAvailable,false);
   assert.equal(installs,2);
 });
+
+
+const baseRelease = 'https://github.com/jcs130/dsh-minecraft-agent/releases';
+function satFeed({tag='v0.3.0-rc.99', status=403, budget='0', change=(kind,s)=>s}={}) {
+  const trace=[];
+  const name='jcs130-dsh-minecraft-agent-'+tag.slice(1)+'.tgz';
+  const entry=t=>'<entry><id>tag:github.com,2008:Repository/1334990187/'+t+'</id>'+
+    '<updated>2026-12-15T08:00:00Z</updated><link rel="alternate" href="'+baseRelease+'/tag/'+t+'"/>'+
+    '<content type="html">&lt;id&gt;tag:github.com,2008:Repository/1334990187/v99.0.0-rc.9&lt;/id&gt;</content></entry>';
+  const feed='<feed><id>tag:github.com,2008:'+baseRelease+'</id>'+entry('v0.3.0-rc.9')+entry(tag)+'</feed>';
+  const row=file=>'<li><a href="/jcs130/dsh-minecraft-agent/releases/download/'+tag+'/'+file+'">file</a><span>'+digest+'</span></li>';
+  return {trace,fetchImpl:async (url,options)=>{
+    trace.push(url);
+    if(url.startsWith('https://api.github.com/'))return new Response('',{status,headers:{'x-ratelimit-remaining':budget}});
+    if(url===baseRelease+'.atom'||url===baseRelease+'/expanded_assets/'+tag){
+      assert.equal(options.redirect,'error');
+      const atom=url.endsWith('.atom');
+      return new Response(change(atom?'feed':'assets',atom?feed:row(name)+row(name+'.sha256')),
+        {headers:{'content-type':atom?'application/atom+xml; charset=utf-8':'text/html'}});
+    }
+    if(url===baseRelease+'/download/'+tag+'/'+name+'.sha256')return new Response(change('digest',digest.slice(7)+'  '+name));
+    if(url===baseRelease+'/download/'+tag+'/'+name)return new Response(bytes);
+    throw Error('Unexpected network origin');
+  }};
+}
+
+test('a public RC update survives a real rate-limit response and still verifies both checksums',async t=>{
+  for (const status of [403,429]){
+    let installs=0;
+    const src=satFeed({status});
+    const api=createPluginUpdater({directory:await directory(t),currentVersion:'0.3.0-rc.38',fetchImpl:src.fetchImpl,
+      pluginManager:{installBundle:async path=>{assert(existsSync(path));installs++;return {application:'restart-required',version:'0.3.0-rc.99'}}}});
+    const check=await api.check();
+    assert.equal(check.latest?.version,'0.3.0-rc.99');
+    assert.equal(check.latest.sha256,digest.slice(7));
+    assert.match(check.latest.notes,/限流/);
+    assert.equal((await api.install({version:check.latest.version,isBusy:()=>true})).phase,'error');
+    assert.equal(installs,0);
+    assert.equal((await api.install({version:check.latest.version,isBusy:()=>false})).phase,'restart-required');
+    assert.equal(installs,1);
+    assert.equal(src.trace.filter(url=>url.endsWith('.atom')).length,2);
+  }
+})
+test('ordinary permission errors, custom repos and stable checks never use RC discovery',async t=>{
+  for (const opt of [{budget:'12'},{status:404},{channel:'stable'},{repo:'example/project'}]){
+    const x=satFeed(opt);
+    const api=createPluginUpdater({currentVersion:'0.2.0',directory:await directory(t),fetchImpl:x.fetchImpl,repo:opt.repo});
+    const state=await api.check({channel:opt.channel});
+    assert.equal(state.phase,'error');
+    assert(!state.updateAvailable);
+    assert.equal(x.trace.length,1);
+  }
+  const x=satFeed(), api=createPluginUpdater({currentVersion:'0.3.0-rc.99',directory:await directory(t),fetchImpl:x.fetchImpl});
+  const state=await api.check();
+  assert.equal(state.phase,'idle');
+  assert(!state.updateAvailable);
+  assert.equal(x.trace.length,2);
+})
+test('public discovery fails closed on malformed or unrelated metadata, mismatched rows or checksums',async t=>{
+  for (const [where,mutate] of [
+    ['feed',s=>s.replaceAll('Repository/1334990187/','Repository/123/')],
+    ['feed',s=>s.replace('/tag/v0.3.0-rc.99','/tag/v1')],
+    ['feed',s=>s.slice(0,-12)],['feed',s=>' '.repeat(1048576)+s],
+    ['assets',s=>s.replace('/jcs130/','/fake/')],
+    ['assets',s=>s+s],['assets',s=>s.replace('.tgz.sha256','.txt')],
+    ['assets',s=>s.replace('<span>','<del>')],
+    ['digest',()=> '0'.repeat(64)]
+  ]){
+    let installed=false;
+    const x=satFeed({change:(kind,s)=>kind===where?mutate(s):s});
+    const api=createPluginUpdater({currentVersion:'0.2.0',directory:await directory(t),fetchImpl:x.fetchImpl,
+      pluginManager:{installBundle:async()=>{installed=true;return {application:'applied'}}}});
+    const state=await api.install();
+    assert.equal(state.phase,'error',where);
+    assert(!installed);
+    assert(!x.trace.some(url=>url.endsWith('.tgz')));
+  }
+})
+
+
+test('transient API failures give a public RC its own timeout without bypassing access or integrity checks', async t => {
+  for (const [reason, fallback] of [
+    ['UND_ERR_CONNECT_TIMEOUT', true], ['ECONNRESET', true], [502, true], [503, true], [504, true],
+    ['CERT_HAS_EXPIRED', false], ['ERR_TLS_CERT_ALTNAME_INVALID', false], ['opaque', false], [401, false], [200, false],
+  ]) {
+    const x = satFeed();
+    let signal;
+    const api = createPluginUpdater({directory:await directory(t),currentVersion:'0.3.0-rc.38',
+      fetchImpl:async (url, options) => {
+        if (url.startsWith('https://api.github.com/')) {
+          signal = options.signal;
+          if (typeof reason === 'number') return new Response('not valid JSON',{status:reason});
+          throw new TypeError('fetch failed', {cause:{code:reason}});
+        }
+        assert.notEqual(options.signal, signal);
+        return x.fetchImpl(url,options);
+      }});
+    const v = await api.check();
+    assert.equal(v.updateAvailable, fallback);
+    assert.equal(v.phase, fallback ? 'idle' : 'error');
+    assert.equal(x.trace.length, fallback ? 2 : 0);
+  }
+});

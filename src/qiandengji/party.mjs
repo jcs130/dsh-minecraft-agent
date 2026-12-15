@@ -42,6 +42,25 @@ function preparation(source,r,now,preview,member){
  if(typeof preview?.practice==='boolean')result.practice=preview.practice
  if(result.missing||level||recommended||result.practice===true)return result
 }
+// Only the recipient's native trial status can explain a blocked trip.
+// An entrance is a landmark. It is not an instruction to move to it.
+function trialRoute(r){
+ if(r.active!==false||r.participant!==false||r.canStart!==false||r.floor!==0||r.selfFloor!==0||
+    !Number.isSafeInteger(r.travelMana)||r.travelMana<1||r.travelMana>10000)return
+ const insufficient=r.reason==='travel_mana_required'&&r.requiresWorldAction===true&&r.nextCommand==='/mycli status'
+ const t=r.entryTravel
+ const available=r.reason==='reach_trial_entrance'&&r.nextCommand===TRAVEL&&
+   t?.source==='qiandengji-travel-profile'&&t.verifyQuery==='trial.status'&&
+   t.step?.skill==='server_travel'&&t.step.command===TRAVEL
+ if(!insufficient&&!available)return
+ const where=insufficient?[r.entrance?.x,r.entrance?.y,r.entrance?.z]:t.step.at
+ const route={reason:r.reason,travelMana:r.travelMana}
+ if(r.worldKey==='minecraft:overworld'&&(insufficient||t.step.dimension==='overworld')&&
+    Array.isArray(where)&&where.length===3&&where.every(Number.isSafeInteger)&&Math.abs(where[0])<=30000000&&
+    Math.abs(where[2])<=30000000&&where[1]>=-64&&where[1]<=319)
+    route[insufficient?'entrance':'landing']=[...where]
+ return route
+}
 function state(r,me){
  if(!obj(r)||r.available!==true||r.type!=='party'||r.queryOnly!==true||r.sessionOnly!==true||r.inviteStateKnown!==true||
   !uuid(r.selfUuid)||me&&r.selfUuid!==me.uuid||typeof r.inParty!=='boolean'||!Array.isArray(r.members)||r.memberCount!==r.members.length||
@@ -226,8 +245,17 @@ export class PartySession{
        if(s.trial?.phase==='platform')s.trial=null
        return
      }
+     const next=gatherHint(event,me,now)
+     // An identical arena notice can follow the personal status while its
+     // correlated roster is still pending. Keep the first timestamp only.
+     // Never coalesce across a membership change, an offline leader or a
+     // different target. A removal (including an unfamiliar event) wins.
+     if(next?.goal==='arena' && s.gather?.goal==='arena' && s.gather.wire===digest(wire) &&
+        fresh(s.gather.at,now,45000) && s.gather.uuid===next.uuid && s.gather.name===next.name &&
+        (!s.status || this.joined(s,me,now)&&s.status.leaderUuid===next.uuid&&s.gather.party===s.status.partyId))return
      s.gatherInvite=false
-     s.gather=gatherHint(event,me,now)
+     s.gather=next
+     if(s.gather)s.gather.wire=digest(wire)
      if(s.gather&&s.status?.inParty&&fresh(s.at,now,60000)&&s.status.leaderUuid===s.gather.uuid)
        s.gather.party=s.status.partyId
      s.invite=event?.event==='party_invite'&&forSelf(event,me)&&
@@ -283,9 +311,13 @@ export class PartySession{
        s.trial={at:now,phase:same?'same-run':'participating',floor:r.floor,run:r.run};return
      }
      if(r.active!==false||r.participant!==false)return
+     const route=trialRoute(r)
+     if(route?.reason==='travel_mana_required'){
+       s.trial={at:now,phase:'travel-mana',route};return
+     }
      if(r.reason==='reach_trial_entrance'&&r.nextCommand===TRAVEL&&r.canStart===false&&r.floor===0&&r.selfFloor===0&&
         r.entryTravel?.source==='qiandengji-travel-profile'&&r.entryTravel.step?.command===TRAVEL){
-       s.trial={at:now,phase:'approach'};s.offer={at:now,command:TRAVEL,token:randomUUID(),party:s.status.partyId}
+       s.trial={at:now,phase:'approach',route,worldKey:r.worldKey};s.offer={at:now,command:TRAVEL,token:randomUUID(),party:s.status.partyId}
      }else if(r.reason==='enter_gathering_platform'){
        if(r.requiresWorldAction===true&&r.floor===0&&r.selfFloor===0&&
         r.walkTarget?.world===r.world&&typeof r.world==='string'&&r.world!=='unknown'&&
@@ -307,7 +339,12 @@ export class PartySession{
    const base={peer:from,scope:s.scope,at:now,noticeAt:s.hint}
    // An invitation is a decision, never partnership. Only this body's own
    // fresh roster and current online set can attest a teammate.
-   if(roster&&peer&&player(me,peer,from))base.partnerReady=true
+   if(roster&&peer&&player(me,peer,from)){
+     base.partnerReady=true
+     if(s.peer.sameWorld===true&&typeof s.peer.distance==='number'&&Number.isFinite(s.peer.distance)&&
+       s.peer.distance>=0&&s.peer.distance<=60000000&&fresh(s.at,now,15000))base.distance=s.peer.distance
+     if(trial?.route)base.travel=structuredClone(trial.route)
+   }
    const g=s.gather
    if(g&&(!fresh(g.at,now,60000)||!player(me,g.uuid,g.name)))s.gather=null
    if(s.gather&&!s.mismatch){
@@ -343,8 +380,14 @@ export class PartySession{
    // gather from this leader can carry the decision to a new three-read check.
    if(o?.command===TRAVEL&&this.dir&&!o.verified&&roster&&s.trial?.phase==='approach'&&
       s.trial.at===o.at&&fresh(o.at,now,45000)&&base.gather?.confirmed&&g.goal==='arena'&&
-      !existsSync(this.marker(me,s,o)))
+      !existsSync(this.marker(me,s,o))){
+     // A slow turn can outlive the 15s live report. Retain only the pack's
+     // static public landmark, never the old roster distance or admission.
+     const t=s.trial
+     if(!trial&&t.worldKey===me.world&&t.route?.landing)
+       base.lastLanding={observedAt:t.at,worldKey:t.worldKey,point:[...t.route.landing]}
      return {...base,phase:'approach',refreshRequired:true,command:TRAVEL,permit:o.token}
+   }
    if(valid)return {...base,phase:'plan',pair:invitationPair(s.status),names:[from,me.name],...(s.gatherInvite?{invitedToArena:true}:{})}
    if(joined&&!roster)return {...base,phase:'roster'}
    if(roster)return {...base,phase:trial?.phase==='approach'?'status':trial?.phase??'trial',floor:trial?.floor,run:trial?.run,point:trial?.point}

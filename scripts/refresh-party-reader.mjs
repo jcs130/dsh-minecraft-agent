@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { posix } from 'node:path';
 
-const revision='84e1c61a5370953dd9ca43fa1d68a1c0cb47546d';
+const revision='c9d792539580fcbbf2ab59cb6b3c6dac932e9e8e';
 const checkout=process.argv[2];
 if (!checkout) throw Error('Supply the path to a GitHub World clone containing '+revision);
 function blob(path) {
@@ -18,7 +18,7 @@ const display='integrations/qiandengji/engine/companion-view.ts';
 const source=base+file+'\n'+base+display;
 const license=blob('LICENSE').trimEnd()+'\n';
 const result=await build({
-  stdin:{contents:"export { Cooperation } from './cooperation.ts';export {companionFields,companionTerminology,presentCensus} from './companion-view.ts'",sourcefile:'party-reader.ts'},
+  stdin:{contents:"export { Cooperation } from './cooperation.ts';export {companionFields,companionTerminology,presentCensus,companionNotice,censusLine} from './companion-view.ts'",sourcefile:'party-reader.ts'},
   bundle:true, write:false, platform:'node',format:'esm',target:'node24',treeShaking:true,
   banner:{js:'/*! '+source+'\n'+license+'*/'},
   plugins:[{name:'github-objects',setup(b){

@@ -199,3 +199,39 @@ test('the claimed step rechecks the live owner, original goal, connection and in
       assert.equal(f.continuation.hold, null);
   }
 });
+
+
+test('a tool omitted from this native model header stays unavailable even after the body becomes idle',async()=>{
+  const ctx=new Context(),f=fixture()
+  ctx.provide('systemPrompt',{tools(){},section(){},getSectionOrder(){return 1;}})
+  const runtime=new ToolRuntime(ctx)
+  const monitor=watchGameDispatch(ctx,{sessionId,tools:new Set(['mc_walk']),scope:()=>f.goal.id,threshold:1})
+  let calls=0,guarded=0,header={tools:[{name:'mc_events'}]}
+  f.agent.session.requestHeader=()=>header
+  runtime.register({name:'mc_walk',description:'fixture',parameters:{type:'object',properties:{}},
+    output:{schema:{type:'object'},render:()=>[{type:'text',text:'done'}]},execute:async()=>{calls++;return {}}})
+  const off=runtime.guard(()=>{guarded++})
+  const execution=await mountFixtureToolExecution(ctx,createRequire(import.meta.url).resolve)
+  let serial=0
+  const invoke=()=>execution.execute({agent:f.agent,callId:'t'+(++serial),
+    name:'mc_walk',arguments:{},signal:AbortSignal.timeout(2000)})
+  try{
+    const result=await invoke()
+    assert.equal(result.isError,true)
+    assert.match(result.content[0].text,/本步工具列表/)
+    assert.equal(monitor.snapshot().unofferedProposalsInScope,1)
+    header={config:{}}
+    assert.equal((await invoke()).isError,true)
+    assert.equal(calls,0)
+    assert.equal(guarded,0)
+    header={tools:[{name:'mc_walk'}]}
+    assert(!(await invoke()).isError)
+    assert.equal(calls,1)
+    assert.equal(guarded,1)
+    assert.equal(monitor.snapshot(),undefined)
+    const remove=runtime.guard(()=>'current protection')
+    assert.equal((await invoke()).isError,true)
+    assert.equal(calls,1)
+    remove()
+  } finally {off();await ctx.fiber.dispose()}
+})
