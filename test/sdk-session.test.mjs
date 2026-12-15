@@ -648,3 +648,89 @@ actual('a matching route can switch to the SDK terminal key and still stop on an
     assert.equal(x.host.capabilities().travelTerminalWaits,1);
   }
 });
+
+function finishWalk(facts,frame){
+ const e=frame.execution,r=e.active[0];
+ e.active=[];e.activeCount=0;e.latestTerminal={kind:'task',id:r.id,terminal:true,phase:'completed'};
+ facts.liveQueue.running=null;
+ const route=facts.decisionStability.route;
+ route.task=null;route.waiting=[];
+ facts.performanceActivity.mode='busy';
+ facts.decision.state.constraints.grounded=true;
+}
+actual('a completed receipt can precede the next safe native frame, without creating activity',async()=>{
+ for(const prior of [false,true]){
+   const f=travelling(), {frame,host}=f, facts=frame.facts;
+   if(prior){
+     facts.liveQueue.running=null;facts.decisionStability.route.task=null;facts.performanceActivity.mode='idle';
+   }else facts.liveQueue.running.travel.destination=[5,64,0];
+   const count=await f.run((facts,n,s)=>{
+     if(n===1)finishWalk(facts,s);
+     if(n===5)facts.performanceActivity.mode='idle';
+   });
+   assert.equal(count,5);
+   assert.equal(host.capabilities().travelSettleWaits,1);
+   assert.equal(host.capabilities().travelSettleMs,400);
+   assert.equal(host.stats().advanced,0);
+   assert.equal(host.capabilities().travelYields,0);
+ }
+});
+actual('post-terminal coalescing is bounded and stops on risk, overlap, changed scope or missing proof',async()=>{
+ const mutators=[
+   (f,s)=>s.execution.latestTerminal.phase='blocked',(f,s)=>s.execution.latestTerminal.id='foreign',
+   (f,s)=>s.execution.latestTerminal.terminal=false,(f,s)=>s.execution.generation++,
+   (f,s)=>s.execution.run='next',(f,s)=>s.goal.revision++,(f,s)=>s.execution.activeCount++,
+   (f,s)=>s.execution.pendingTactics++,(f,s)=>s.execution.detachedCount++,(f,s)=>s.barrier=true,(f,s)=>s.ready=false,
+   f=>f.socialRequest={},f=>f.partyOpportunity={phase:'status'},f=>f.decisionStability.route.hold='stop',
+   f=>f.decisionStability.route.risks=['fire'],f=>f.decisionStability.route.environment='danger',
+   f=>f.decision.state.constraints.grounded=false,f=>f.decision.state.danger.hostileCount++,
+   f=>f.decisionStability.route.generation++,f=>f.decisionStability.route.positionEpoch++,
+   f=>f.decisionStability.guards={nativePending:true},f=>f.world.key='other',f=>f.decisionStability.health--,
+   f=>f.performanceActivity.inventoryRecovery=true,f=>f.liveQueue.running={id:21},
+ ];
+ for(const change of mutators){
+   const x=travelling();
+   const n=await x.run((facts,i,frame)=>{
+     if(i===1)finishWalk(facts,frame);
+     if(i===2)change(facts,frame);
+   });
+   assert.equal(n,2,String(change));
+   assert.equal(x.host.capabilities().travelSettleMs,100);
+ }
+ const stale=travelling();
+ assert.equal(await stale.run((facts,n,frame)=>{if(n===1)finishWalk(facts,frame)}),13);
+ assert.equal(stale.host.capabilities().travelSettleMs,1200);
+});
+
+actual('a newly arrived gather can share one progressing walk until its own terminal and idle frames',async()=>{
+  const x=arrivingForParty();
+  const count=await x.run((s,n)=>{
+    if(n<53&&n%10===0)s.facts.liveQueue.running.pos.x+=4;
+    if(n===53)finishWalk(s.facts,s);
+    if(n===59)s.facts.performanceActivity.mode='idle';
+  });
+  assert.equal(count,59);
+  assert.equal(x.host.capabilities().partyWalkMs,5900);
+  assert.equal(x.host.capabilities().travelSettleMs,600);
+  assert.equal(x.host.stats().advanced,0);
+  assert.equal(x.gather.gather.confirmed,false);
+});
+actual('a moving gather never extends the notice and releases on a new party, damage or stopped progress',async()=>{
+  for(const change of [
+    s=>s.facts.partyOpportunity.verifyNotice='invite',s=>s.facts.partyOpportunity.gather.leaderName='Other',
+    s=>s.facts.decisionStability.health--,s=>s.facts.decisionStability.route.risks.push('danger'),
+    s=>s.facts.liveQueue.running.travel.destination=[101,64,0],s=>s.execution.active[0].phase='unknown'
+  ]){
+    const x=arrivingForParty();
+    assert.equal(await x.run((s,n)=>{
+      if(n===8)s.facts.liveQueue.running.pos.x+=4;
+      if(n===18)change(s);
+    }),18,String(change));
+  }
+  const stalled=arrivingForParty();
+  assert.ok(await stalled.run((s,n)=>{if(n===7)s.facts.liveQueue.running.pos.x+=4})<=31);
+  const end=arrivingForParty(), f=end.frame.facts;
+  f.liveQueue.observedAt=f.decision.sampledAtMs=f.performanceActivity.observedAt=
+    f.decisionStability.sampledAtMs=end.gather.at=end.frame.nowMs=end.gather.noticeAt+59650;
+  assert.ok(await end.run((s)=>{s.facts.liveQueue.running.pos.x+=4})<=3);
+});

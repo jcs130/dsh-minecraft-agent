@@ -30,6 +30,11 @@ const canonicalWork = name => name === 'mymc_do' ? 'mc_do' : name === 'mymc_scri
 const activityWorld = facts => JSON.stringify([facts?.world?.key, facts?.performanceActivity?.scopeId,
   facts?.decisionStability?.identity, facts?.decisionStability?.route?.generation]);
 
+const walkContext = (owner, facts, revision) => {
+  const d=facts.decisionStability;
+  return JSON.stringify([activityWorld(facts),owner.stage,owner.localId,d.route.positionEpoch,revision,d.health,d.food]);
+};
+
 // A host can attest the current stage, available options and, for an outgoing
 // action, its option ID (null opts out). Only SDK terminal events supply outcomes.
 function activityView(frame, work, port, action) {
@@ -178,7 +183,7 @@ export class CoreGoalAdvice {
     this.Recovery = autonomy?.AutonomyRecoveryPolicy ?? core.AutonomyRecoveryPolicy;
     this.Idle = autonomy?.IdleReadinessWakePolicy ?? core.IdleReadinessWakePolicy;
     this.poll = autonomy?.createTurnPoll?.(data => createHash('sha256').update(data).digest('hex'));
-    this.sessionStats = { nativeWaits: 0, nativeControlWaits: 0, nativeControlMs: 0, partyWalkWaits: 0, partyWalkMs: 0, admittedAdvice: 0, inspections: 0, routeReviews: 0, changes: 0, travelChecks: 0, travelFrames: 0, travelFrameWaits: 0, travelTerminalWaits: 0, travelStarts: 0, travelTransitions: 0, matchedTrips: 0, travelYields: 0, travelMs: 0, movingRounds: 0, recoveryResumes: 0, noticeResumes: 0 };
+    this.sessionStats = { nativeWaits: 0, nativeControlWaits: 0, nativeControlMs: 0, partyWalkWaits: 0, partyWalkMs: 0, admittedAdvice: 0, inspections: 0, routeReviews: 0, changes: 0, travelChecks: 0, travelFrames: 0, travelFrameWaits: 0, travelTerminalWaits: 0, travelSettleWaits: 0, travelSettleMs: 0, travelStarts: 0, travelTransitions: 0, matchedTrips: 0, travelYields: 0, travelMs: 0, movingRounds: 0, recoveryResumes: 0, noticeResumes: 0 };
     this.activity = activity;
     this.counts = { admitted: 0, terminals: 0, blocked: 0, unchanged: 0, advanced: 0, cues: 0, replans: 0 };
   }
@@ -369,7 +374,11 @@ export class CoreGoalAdvice {
   // A brief pre-step yield on the existing DSH turn. The SDK supplies the
   // route key and distance readings. Never sleep through an unknown write,
   // a native task of another controller, a risk or a directed message.
-  travelReading(frame, accountingOnly = false, allowStart = false, pacing = false) {
+  travelReading(frame, accountingOnly = false, allowStart = false) {
+    return this.#walkSample(frame, { accountingOnly, allowStart });
+  }
+
+  #walkSample(frame, { accountingOnly, allowStart, pacing, notice }) {
     if (!this.poll || !frame?.ready || frame.injected || frame.barrier || frame.managedPending ||
         frame.goal?.activation !== 'armed' || this.pendingBody) return;
     const { execution: e, facts: f, nowMs = Date.now() } = frame;
@@ -382,14 +391,14 @@ export class CoreGoalAdvice {
     // This snapshot can delay a read, never establish motion or completion.
     const prior = pacing && !r && !route?.task && !route?.goalOwner && !route?.waiting?.length &&
       !a?.inventoryRecovery && a?.mode === 'idle' && d?.health >= 16 && d.food >= 10;
-    const starting = allowStart && a?.mode === 'busy' && !!this.ownedWalk(frame);
+    const starting = allowStart && a?.mode === 'busy' && !!this.#walkOwner(frame);
     const recent = t => Number.isSafeInteger(t) && t <= nowMs && nowMs - t <= 2500;
     if (!w || w === '*' || !route || e?.protocol !== 'agent-mc-execution-state/v1' || e.scope !== 'runtime-receipts' ||
         e.phase !== 'started' || e.activeCount !== 1 || e.active?.length !== 1 || e.pendingCalls !== 0 ||
         e.pendingTactics !== 0 || e.detachedCount !== 0 || !recent(q?.observedAt) ||
         (a?.mode !== 'travel' && !starting && !prior) || !recent(a.observedAt) || !recent(d?.sampledAtMs) ||
         d.guards?.pending || d.guards?.nativePending || !recent(f.decision?.sampledAtMs) ||
-        f.socialRequest || f.partyOpportunity || q.hold || q.waiting?.length !== 0 ||
+        f.socialRequest || (f.partyOpportunity && f.partyOpportunity !== notice) || q.hold || q.waiting?.length !== 0 ||
         route.windowOpen !== false || route.cursorOccupied !== false || route.environment !== null ||
         route.fighting !== false || route.hold || !Array.isArray(route.risks) ||
         (accountingOnly ? route.risks.some(x=>x!=='visible-hostile-species-not-attack-intent')
@@ -403,18 +412,19 @@ export class CoreGoalAdvice {
     const owner = state?.owners.get(receipt.id);
     if (!owner?.singleTrip || owner.world !== activityWorld(f) || owner.revision !== frame.goal.revision ||
         !Number.isSafeInteger(owner.localId) || !Number.isSafeInteger(route.positionEpoch)) return;
-    const context = [owner.world, owner.stage, owner.localId, route.positionEpoch, frame.goal.revision, d.health, d.food];
+    const match = { owner, id:receipt.id, scope:state.key, at:q.observedAt,
+      context:walkContext(owner,f,frame.goal.revision) };
     if (prior) {
       if (!Number.isSafeInteger(owner.at) || nowMs < owner.at || nowMs - owner.at > 1200) return;
-      return { prior: true, owner, at: q.observedAt, context: JSON.stringify(context) };
+      return { prior:true, ...match };
     }
     if (!r?.travel || r.skill !== 'goto' || r.travel.dimension !== w || r.stepCount !== 1 || r.stepIndex !== 0 ||
         !r.pos || owner.localId !== r.id || route.task?.id !== r.id) return;
     const signals = this.poll.runningTaskPoll({ run: e.run, scope: { scope: state.key, world: w },
       id: receipt.id, stepIndex: r.stepIndex, skill: r.skill, observedAt: q.observedAt, emitsTerminalEvent: true,
-      context,
+      context: match.context,
       travel: { destination: r.travel.destination, position: r.pos } }, nowMs);
-    const common = { at: q.observedAt, owner, starting, context: JSON.stringify(context),
+    const common = { ...match, starting,
       destination: JSON.stringify(r.travel.destination) };
     if (signals?.backgroundPoll) return { ...signals.backgroundPoll, ...common };
     // Close to the destination the SDK returns a terminal subscription
@@ -492,30 +502,85 @@ export class CoreGoalAdvice {
           !Array.isArray(d.route.risks) || d.route.risks.length || danger?.hostileCount!==0 ||
           danger.water!==false || !Number.isSafeInteger(f.decision.sampledAtMs) ||
           t<f.decision.sampledAtMs || t-f.decision.sampledAtMs>2500) return;
-      const receipt=this.#walkOwner(frame);
-      if (!receipt) return;
+      if (!frame.ready || !frame.execution || !frame.goal) return;
       const {execution:e,goal:owner}=frame;
       const key=JSON.stringify([e.run,e.generation,activityWorld(f),owner.id,owner.revision,at,g.leaderName]);
-      return {key,at,t,stamp:JSON.stringify([key,receipt,d.health,d.food])};
+      return {key,at,t,notice:v};
     };
-    const first=match(read());
+    const sample=frame=>{
+      const x=match(frame);
+      if (!x || !this.#walkOwner(frame)) return;
+      const point=this.#walkSample(frame,{allowStart:true,pacing:true,notice:x.notice});
+      if (point && !point.prior) return {...x,point};
+    };
+    const first=sample(read());
     if (!first || this.lastPartyWait===first.key) return;
     this.lastPartyWait=first.key;
     const start=now();
     this.sessionStats.partyWalkWaits++;
     try {
-      let previous=first.t;
-      for (let i=0;i<15 && !signal?.aborted;i++) {
-        const elapsed=now()-start, left=first.at+60000-previous;
-        if (elapsed<0 || elapsed>=1500 || left<=100) return;
-        await delay(Math.min(100,1500-elapsed),signal);
+      let previous=first, limit=1500;
+      for (let i=0;i<90 && !signal?.aborted;i++) {
+        const elapsed=now()-start, left=first.at+60000-previous.t;
+        if (elapsed<0 || elapsed>=limit || left<=100) return;
+        await delay(Math.min(100,limit-elapsed),signal);
         if (signal?.aborted) return;
-        const next=match(read());
-        if (!next || next.stamp!==first.stamp || next.t<previous) return;
-        previous=next.t;
+        const frame=read(),next=sample(frame),before=previous.point;
+        if (!next) {
+          await this.#settleWalk(before,frame,{read,delay,signal,now,
+            sameNotice:s=>match(s)?.key===first.key && first.at+60000-(s.nowMs??now())>100});
+          return;
+        }
+        const p=next.point;
+        if (next.key!==first.key || next.t<previous.t || p.owner!==before.owner || p.context!==before.context ||
+            p.destination!==before.destination || p.at<before.at || before.terminalKey && before.terminalKey!==p.terminalKey ||
+            p.progress<before.progress) return;
+        // Only measured SDK progress can extend the first 1.5 seconds.
+        // Keep time for the roster checks and the model. Never renew a notice.
+        if (left>15000 && !p.starting && p.at>before.at && p.progress>before.progress)
+          limit=Math.min(9000,elapsed+2400);
+        previous=next;
       }
     } finally {
       this.sessionStats.partyWalkMs+=Math.max(0,now()-start);
+    }
+  }
+
+  // The receipt can arrive a few ticks before the next idle snapshot. Only
+  // coalesce an otherwise quiet, grounded frame for that completed walk.
+  // The next prompt still passes all normal authority and activity checks.
+  async #settleWalk(point, frame, {read, delay, signal, now, sameNotice}) {
+    const matches = current => {
+      if (!current?.ready || current.injected || current.blocked || current.barrier ||
+          current.managedPending || this.pendingBody || signal?.aborted) return false;
+      const {facts:f, execution:e, goal:g, nowMs:t=now()}=current;
+      const a=f?.performanceActivity, q=f?.liveQueue, d=f?.decisionStability, r=d?.route;
+      const s=f?.decision?.state, last=e?.latestTerminal;
+      const recent=at=>Number.isSafeInteger(at) && at<=t && t-at<=2500;
+      return g?.phase==='active' && g.activation==='armed' && g.revision===point.owner.revision &&
+        e?.protocol==='agent-mc-execution-state/v1' && e.scope==='runtime-receipts' && e.phase==='started' &&
+        point.scope===JSON.stringify([g.id,g.objective,e.run,e.generation]) &&
+        last?.kind==='task' && last.id===point.id && last.terminal===true && last.phase==='completed' &&
+        e.active?.length===0 && bodyAttention({...current,nowMs:t})==='unconfirmed' &&
+        (sameNotice ? sameNotice(current) : !f?.partyOpportunity) && !f?.socialRequest && a?.mode==='busy' && !a.inventoryRecovery &&
+        recent(a.observedAt) && recent(q?.observedAt) && q.observedAt>=point.at &&
+        recent(d?.sampledAtMs) && recent(f.decision?.sampledAtMs) && r?.waiting?.length===0 &&
+        !r.task && !r.hold && !r.goalOwner && r.fighting===false && r.environment===null &&
+        r.windowOpen===false && r.cursorOccupied===false && r.risks?.length===0 &&
+        s?.danger?.hostileCount===0 && s.danger.water===false && s.constraints?.body===null &&
+        s.constraints.grounded===true && s.connection?.ready===true && d.health>=16 && d.food>=10 &&
+        point.context===walkContext(point.owner,f,g.revision);
+    };
+    if (!matches(frame)) return;
+    const start=now();
+    this.sessionStats.travelSettleWaits++;
+    try {
+      for(let i=0;i<12 && now()>=start && now()-start<1200;i++) {
+        await delay(100,signal);
+        if(signal?.aborted || !matches(read())) break;
+      }
+    } finally {
+      this.sessionStats.travelSettleMs+=Math.max(0,now()-start);
     }
   }
 
@@ -527,16 +592,22 @@ export class CoreGoalAdvice {
       this.sessionStats.travelChecks++;
       if (observed.facts?.performanceActivity?.mode === 'travel') this.sessionStats.travelFrames++;
     }
-    let point = this.travelReading(observed, false, true, true);
+    let point = this.#walkSample(observed, {allowStart:true,pacing:true});
     if (!point || point.owner.yielded || point.starting &&
         (!Number.isSafeInteger(point.owner.at) || start < point.owner.at || start-point.owner.at > 1500)) return;
     point.owner.yielded = true;
+    const nextPoint = async () => {
+      const frame=read();
+      const next=this.#walkSample(frame,{allowStart:point.prior || point.starting,pacing:true});
+      if (!next) await this.#settleWalk(point,frame,{read,delay,signal,now});
+      return next;
+    };
     if (point.prior) {
       this.sessionStats.travelFrameWaits++;
       for (let i=0; i<12 && point.prior && now()>=start && now()-start<1200; i++) {
         await delay(100, signal);
         if (signal?.aborted) return;
-        const next = this.travelReading(read(), false, true, true);
+        const next = await nextPoint();
         if (!next || next.owner !== point.owner || next.at < point.at || next.context !== point.context) return;
         point = next;
       }
@@ -559,7 +630,7 @@ export class CoreGoalAdvice {
         for (let j=0; j<21 && now()>=since && now()-since<2100 && now()-start<12000; j++) {
           await delay(100, signal);
           if (signal?.aborted) return;
-          const next = this.travelReading(read(), false, point.starting, true);
+          const next = await nextPoint();
           if (!next || next.owner !== point.owner || next.terminalKey !== point.terminalKey || next.at < point.at) break;
           point = next;
         }
@@ -567,7 +638,7 @@ export class CoreGoalAdvice {
       }
       await delay(300, signal);
       if (signal?.aborted) return;
-      const next = this.travelReading(read(), false, point.starting, true);
+      const next = await nextPoint();
       if (!next || next.prior || next.owner !== point.owner || next.at < point.at ||
           next.destination !== point.destination || next.context !== point.context) break;
       if (next.terminalKey) { point = next; continue; }
