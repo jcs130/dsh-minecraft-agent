@@ -47,6 +47,16 @@ export function checkProfile(actual,expected){
   return actual;
 }
 
+// The original Viewer baseline predates BodyAdapter. Require strict world
+// evidence as soon as an SDK declares the shared autonomy interface.
+export function packedSdkGate(installed,source,archive){
+  assert.equal(installed.name,'agent-mc-world');
+  assert.equal(installed.version,source.version);
+  if(!Object.hasOwn(installed.exports??{},'./autonomy'))return null;
+  return ['scripts/test-packed-sdk.mjs','--tgz',archive,'--version',source.version,
+    '--sha256',source.sha256,'--require-viewer','--strict-world'];
+}
+
 export async function release(args){
   const [to,...options]=args;
   const cli=process.env.npm_execpath;
@@ -74,6 +84,8 @@ export async function release(args){
     npm(build,'ci',...flags);
     npm(build,'run','build');
     npm(build,'test');
+    const gate=packedSdkGate(await load(join(build,'node_modules/agent-mc-world/package.json')),sync,core);
+    if(gate)run(build,gate);
     const dist=join(work,'dist');
     npm(build,'run','pack:managed','--',core,dist);
     const files=await readdir(dist);

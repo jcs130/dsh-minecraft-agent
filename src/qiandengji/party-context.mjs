@@ -1,9 +1,11 @@
 // Project the installed SDK's verified choices into the current DSH turn.
 // No chat parsing, synthetic notices, goal edits or separate decision loop.
 import {journalScope} from '../qiandengji-access.mjs'
+import {actionScope} from '../harness-context.mjs'
 import {publicQuery,readPartyQuery} from './party-selectors.mjs'
 import {inviteCheck} from './invite-check.mjs'
-import {ACCEPT,TRAVEL,isMeeting} from './party.mjs'
+import {ACCEPT,TRAVEL,isMeeting,verifiedGatherStatus} from './party.mjs'
+import {replyPrompt} from './party-reply.mjs'
 
 // The plan has already been checked against the signed-in player. Do not
 // present a second status read as the next step, especially to a slow model.
@@ -65,7 +67,7 @@ export function partyContext({tools,current,eligible,read,actionSupport,selector
   const writes=actionSupport&&tool('mymc_command')
   const pending=inviteCheck()
   const stats={mode:writes?'guarded':'read-only',reads:0,replies:0,unresolved:0}
-  let inflight
+  let inflight, voluntary
   function sample(frame) {
     const context=journalScope(frame), now=frame?.nowMs??Date.now()
     if(!context||!eligible(frame))return
@@ -79,6 +81,13 @@ export function partyContext({tools,current,eligible,read,actionSupport,selector
   }
   return {
     stats,
+    get pending(){return pending.pending || !!inflight},
+    reset(){voluntary=undefined;pending.reset()},
+    request(args){
+      if(inflight || !writes)return false
+      const view=sample(current())
+      return !!view && pending.request(view,args)
+    },
     activity({action}={}) {
       const view=sample(current())
       const option=partyOption(view?.party,view?.now,writes && !!view?.party?.permit)
@@ -91,20 +100,42 @@ export function partyContext({tools,current,eligible,read,actionSupport,selector
     seen(frame,name,value) {
       if(!['mymc_query','mymc_query_receipt'].includes(name)||value?.data?.query!==selectors.invitation)return
       const context=journalScope(frame)
-      if(context)pending.seen({context})
+      voluntary=undefined
+      if(!context)return
+      pending.seen({context})
+      const v=frame.facts.partyOpportunity, owner=actionScope(frame), d=value.data
+      const scene=frame.facts.decisionStability, now=frame.nowMs??Date.now()
+      if(!owner||inflight||pending.pending||name!=='mymc_query'||v?.gather?.goal!=='arena'||
+         v.phase!=='roster'||partyNoticeAt(v,now)!==v.noticeAt||!Number.isSafeInteger(v.noticeAt)||
+         !Number.isSafeInteger(d.sentAtMs)||d.sentAtMs<v.noticeAt||d.sentAtMs>now||now-d.sentAtMs>=10000||
+         typeof d.generation!=='string'||d.generation.split(':')[1]!==String(scene.route.generation)||
+         !verifiedGatherStatus(value,scene.identity[1],v.gather.leaderName))return
+      voluntary={owner,notice:v.noticeAt,leader:v.gather.leaderName,at:d.sentAtMs}
     },
-    async prepare(frame,signal) {
-      if(inflight||signal?.aborted)return false
+    async prepare(frame,signal,uninterrupted=()=>true) {
+      const previous=voluntary
+      voluntary=undefined
+      if(inflight||signal?.aborted||!uninterrupted())return false
       const start=sample(frame)
       if(!start){pending.reset();return false}
+      if(previous&&previous.owner===actionScope(frame)&&previous.notice===start.party?.noticeAt)
+        pending.afterStatus(start,previous.at,previous.leader)
       if(!pending.pending&&!pending.observe(start)&&!pending.resume(start))return false
-      const s=sample(current())
-      if(!s||s.context!==start.context||signal?.aborted){pending.reset();return false}
+      const revision=frame.goal.revision
+      const live=()=>{
+        if(signal?.aborted||!uninterrupted())return
+        const fresh=current()
+        if(fresh?.goal?.revision!==revision)return
+        const view=sample(fresh)
+        if(view?.context===start.context)return view
+      }
+      const s=live()
+      if(!s){pending.reset();return false}
       inflight=true
       let attempted=false
       try{
-        await pending.readChain(s,()=>!signal?.aborted&&sample(current()),async input=>{
-          if(signal?.aborted||sample(current())?.context!==start.context)return
+        await pending.readChain(s,live,async input=>{
+          if(!live())return
           attempted=true
           stats.reads++
           let reply
@@ -118,7 +149,10 @@ export function partyContext({tools,current,eligible,read,actionSupport,selector
           return reply
         })
         return attempted
-      }finally{inflight=false}
+      }finally{
+        inflight=false
+        if(signal?.aborted||!uninterrupted())pending.reset()
+      }
     },
     text() {
       const frame=current(), view=sample(frame), v=view?.party
@@ -130,18 +164,20 @@ export function partyContext({tools,current,eligible,read,actionSupport,selector
       if(v.phase==='roster')result.read={query:'party.roster'}
       if(v.phase==='trial')result.read={query:'trial.status'}
       if(result.read)result.read.query=publicQuery(result.read.query,selectors)
-      if(Number.isFinite(v.distance))result.peerDistance=v.distance
+      if(v.separateWorlds)result.separateWorlds=true
+      else if(Number.isFinite(v.distance))result.peerDistance=v.distance
       if(v.travel)result.travel=v.travel
       if(writes&&v.lastLanding)result.landmark=lastLandingReference(v, view.f.position, frame.facts.world?.key, view.now)||undefined
       if(v.phase==='travel-mana')result.decision='本人魔力不足，暂时不能传送。入口坐标仅供定位。可先补给或推进安全任务，恢复后若仍有意再查本人试炼与队伍，不重复查空状态。'
       if(v.phase==='bridge')result.point=v.point
       if(v.preparation)result.preparation=v.preparation
+      if(writes&&tool('mymc_chat'))result.partyReply=replyPrompt(v)
       if(writes&&v.phase!=='travel-mana'&&v.permit&&(v.command===ACCEPT||v.command===TRAVEL||isMeeting(v.command)))
         result.choice={tool:'mymc_command',args:{action:'run',command:v.command,partyPermit:v.permit}}
       if (result.choice && invitationDecision(v)) result.decision = invitationDecision(v)
       if (result.choice && v.phase === 'approach' && v.gather?.confirmed)
         result.decision = '队长约在试炼入口。若愿意同行，可选择本次前往选项。出发前会重新核对本人队伍、在线名单与试炼状态，任一项变化都停止。继续主线或暂缓也可以。'
-      return JSON.stringify({...result,guide:'由你决定是否同行。优先脱险，保留本人任务。read 只用 mymc_query。仅有 choice 时可按原样选择一次，未知不重发。同队、到台和共同入场分别需要本人回执。'})
+      return JSON.stringify({...result,guide:'由你决定是否同行。优先脱险，保留本人任务。read 只用 mymc_query。仅有 choice 时可按原样选择一次。partyReply 只供自愿回复，不能代替入队或出发。未知不重发。同队、到台和共同入场分别需要本人回执。'})
     }
   }
 }

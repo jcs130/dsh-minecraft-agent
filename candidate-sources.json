@@ -1,6 +1,6 @@
 {
   "schema": "dsh-minecraft-candidates/v1",
-  "adapterVersion": "0.3.0-rc.40",
+  "adapterVersion": "0.3.0-rc.41",
   "publication": {
     "status": "local-managed-candidate",
     "registryPublished": false,

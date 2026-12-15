@@ -106,3 +106,37 @@ test('only identical method instructions can be referenced, never the methods, r
  assert.equal(values[2].storageError,true)
  assert.deepEqual(source,pre)
 })
+
+test('tool-registry changes carry no user text, preserve current schemas and do not reset repeated decision rules',async t=>{
+  const delta={role:'developer',source:{kind:'tool-registry'},content:[
+    {type:'tool-removal',toolName:'mc_do'},{type:'tool-addition',toolName:'mc_risk'}]}
+  const input=(n,protocol='agent-mc-decision-review/v1')=>{
+    const x=snapshot(n)
+    const sections=[...x.source.sections,{name:'minecraft:decision-review',text:JSON.stringify({
+      protocol,guidance:rule,reviewNeeded:n>1,goalVerified:false,executionRevision:n,responseHash:'r'+n})}]
+    return {...x,source:{...x.source,sections},content:text(head+sections.map(z=>z.text).join('\n\n'))}
+  }
+  const original=[input(1),delta,input(2)]
+  const hist=structuredClone(original)
+  const out=project(hist)
+  const part=fields(out[2]).at(-1)
+  assert.match(part.guidance,/完整规则/);part.guidance=rule
+  assert.deepEqual(part,fields(hist.at(-1)).at(-1))
+  assert.deepEqual(hist,original)
+  assert.equal(project([input(1),delta,input(2,'v2')]).map(fieldsIfUser).at(-1).at(-1).guidance,rule)
+  function fieldsIfUser(m){return m.role==='user'?fields(m):null}
+  const update={...delta,content:[...delta.content,{type:'text',text:'stop now'}]}
+  assert.equal(project([hist[0],update,hist[2]])[2],hist[2])
+  let adapter,body
+  t.mock.method(globalThis,'fetch',async (_url,options)=>{
+    body=JSON.parse(options.body)
+    return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+  })
+  const model='fixture'
+  const tools=[{name:'mc_risk',description:'read',parameters:{type:'object',additionalProperties:false}}]
+  apply({logger:{info(){}},llm:{registerAdapter(_r,a){adapter=a}}},{models:[{id:model}],reuseMinecraftGuidance:true})
+  await Array.fromAsync(adapter.stream({provider:PROVIDER,model,messages:[...hist,update],tools}))
+  assert.deepEqual(body.tools.map(t=>t.function),tools)
+  assert.deepEqual(body.messages.map(m=>m.content),[render(hist[0]),render(out[2]),'stop now'])
+  assert.deepEqual(original,hist)
+})

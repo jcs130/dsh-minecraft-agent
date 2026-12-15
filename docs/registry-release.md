@@ -1,5 +1,11 @@
 # Registry 分发记录
 
+## rc.41 GitHub 预发布
+
+[发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.41) · [安装及升级](../README-INSTALL.md) · [本次变化与 SDK 验收](release-rc41.md)
+
+GitHub 一体包沿用带 Viewer 的 Core preview.357。选择「包含预览版」可检查此版本。npm 和市场索引沿用旧版。
+
 ## rc.40 GitHub 预发布
 
 [发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.40) · [安装及升级](../README-INSTALL.md) · [SDK 功能与打包校验](release-rc40.md)

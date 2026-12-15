@@ -23,10 +23,10 @@ const preview={floor:0,selfFloor:0,maxFloor:8,remainingMobs:0,activityType:'tria
   assembly:{schemaVersion:1,groupRule:'party_on_platform',phase:'preview',runStarted:false,admissibleOnConfirmationCount:2,
   members:[user,mate].map(x=>({uuid:x.uuid,canEnterOnConfirmation:true}))}}
 const createDir=()=>mkdtempSync(join(tmpdir(),'dsh-q-party-'))
-function fixture(dir=createDir()){
+function fixture(dir=createDir(),peers=[]){
  let now=1800000000000
  const me={...user,world,scope:'self/session/1',owner:'offline',online:[user,mate]}
- const port=new PartySession(dir,()=>now)
+ const port=new PartySession(dir,()=>now,peers)
  const defs=partyQueries(()=>me,port)
  const reads=[]
  function read(id,data,args=[],suffix=''){
@@ -599,7 +599,8 @@ test('a removed teammate, new personal failure or a changed world drops the old 
 
 
 test('one admitted turn can consume completed gather reads without waiting for a model turn',async()=>{
- for(const interrupt of ['none','damage','goal','world','scope','hold','removed','late','busy','unknown','wrong-query','stale']){
+ for(const interrupt of ['none','damage','goal','revision','owner','world','scope','hold','removed','late','busy','unknown','wrong-query','stale']){
+   let ownerWaiting=false
    const h=host({writable:true,onRead:(frame,name,calls)=>{
      const f=frame.facts,d=f.decisionStability,v=f.partyOpportunity
      frame.nowMs+=150
@@ -612,6 +613,8 @@ test('one admitted turn can consume completed gather reads without waiting for a
        Object.assign(v,{phase:'trial',partnerReady:true,gather:{...v.gather,confirmed:true,at:v.noticeAt}})
        if(interrupt==='damage')d.health=8
        if(interrupt==='goal')frame.goal.id='other'
+       if(interrupt==='revision')frame.goal.revision=2
+       if(interrupt==='owner')ownerWaiting=true
        if(interrupt==='world')f.world.key='other:world'
        if(interrupt==='scope')frame.execution.generation++
        if(interrupt==='hold')d.route.hold=true
@@ -627,12 +630,249 @@ test('one admitted turn can consume completed gather reads without waiting for a
    }})
    h.frame.facts.partyOpportunity={phase:'status',at:10000,noticeAt:9900,verifyNotice:'gather',
      gather:{goal:'arena',leaderName:mate.name}}
-   assert(await h.step())
+   assert(await h.ctx.prepare(h.frame,new AbortController().signal,()=>!ownerWaiting))
    assert.deepEqual(h.calls,[selectors.invitation,selectors.roster,...(interrupt==='none'?['trial.status']:[])],interrupt)
+   if(interrupt==='owner'||interrupt==='revision')assert.equal(h.ctx.pending,false)
    if(interrupt==='none'){
      assert.equal(JSON.parse(h.ctx.text()).choice.args.partyPermit,'checked')
      assert(!await h.step())
      assert.equal(h.ctx.stats.reads,3)
    }
  }
+})
+
+import {PARTY_CHAT,partyWords,replyArgs,replyPeers,replyPrompt} from '../src/qiandengji/party-reply.mjs'
+const remote=()=>({...structuredClone(joined),leader:mate.name,phase:'assembling',
+  members:[{...user,online:true,distance:0,sameWorld:true},{...mate,online:true,distance:119.3,sameWorld:true}]})
+function checkedGather(f,r=remote()){
+  f.notice(gather({goal:'arena',joinCommand:'/some/irrelevant/value'}))
+  assert(!f.view()?.replyPermit)
+  assert(f.read('party.status',r))
+  assert(!f.view()?.replyPermit)
+  assert(f.read('party.roster',roster))
+  f.trial(away)
+  return {action:'run',command:PARTY_CHAT,partyPermit:f.view()?.replyPermit,partyText:'仅供本地验证'}
+}
+function checkedRead(f,change,calls=[]){
+  return async ({query})=>{
+    calls.push(query)
+    const r=query==='party.status'?remote():structuredClone(roster)
+    const data={query,phase:'replied',requestId:'query-'+query,outcomeUnknown:false,reply:{ok:true}}
+    change?.(query,r,data,f)
+    data.reply.ok=f.read(query,r)
+    return {data}
+  }
+}
+test('native party text requires explicit pack opt-in, a named peer and selected tools',()=>{
+ const config={serverPack:'qiandengji',autonomy:{partyReplies:true,mode:'continuous',companions:[mate.name]}}
+ const tools=['mymc_command','mymc_chat','mymc_query']
+ assert.deepEqual(replyPeers(config,tools),[mate.name])
+ for(const change of [c=>c.autonomy.partyAssist=false,c=>c.autonomy.mode='once',c=>c.autonomy.companions=['*'],
+    c=>delete c.autonomy.partyReplies,c=>c.managedGoals=true,c=>c.serverPack='none',c=>c.minecraft={serverSafety:{publicChat:false}}]){
+    const c=structuredClone(config);change(c);assert.deepEqual(replyPeers(c,tools),[])
+ }
+ for(const k of tools)assert.deepEqual(replyPeers(config,tools.filter(t=>t!==k)),[])
+ assert(partyWords('测试短句。'))
+ for(const text of ['', ' /help', 'ab\nhi','a\u202eb','test /stop','！help','secret','token foo','<click>','a@b.com','123456','www.example.com','密钥','回复'.repeat(22)])assert(!partyWords(text))
+ const f=fixture()
+ const args=checkedGather(f)
+ assert(!args.partyPermit&&!replyPrompt(f.view()))
+})
+test('a voluntary native team reply is separate from joining and travel and must recheck both personal receipts',async()=>{
+ const f=fixture(createDir(),[mate.name]),a=checkedGather(f),calls=[]
+ assert(a.partyPermit&&replyPrompt(f.view()))
+ assert.notEqual(f.view().permit,a.partyPermit)
+ assert(!replyArgs({...a,x:1}))
+ assert(!f.reserve(a.partyPermit,TRAVEL))
+ assert.deepEqual(readdirSync(f.dir),[])
+ f.add(18000)
+ assert(await f.port.reserveReply(a,()=>f.me,checkedRead(f,undefined,calls)))
+ assert.deepEqual(calls,['party.status','party.roster'])
+ const wire=PARTY_CHAT+' '+a.partyText
+ assert(!f.port.maySend(f.me,wire,false))
+ assert(!f.port.maySend(f.me,wire+'!',true))
+ assert(!f.port.maySend(f.me,TRAVEL,true))
+ assert(f.port.maySend(f.me,wire,true))
+ assert(!f.view().replyPermit)
+ assert(!await f.port.reserveReply(a,()=>f.me,checkedRead(f)))
+ f.port.finish({data:{outcomeUnknown:true}})
+ assert(!f.port.maySend(f.me,wire,true))
+ assert(!await f.port.reserveReply(a,()=>f.me,checkedRead(f)))
+ assert.equal(readdirSync(join(f.dir,'party-attempts')).length,1)
+ const g=fixture(f.dir,[mate.name]),b=checkedGather(g)
+ assert(!await g.port.reserveReply(b,()=>g.me,checkedRead(g)))
+})
+test('group replies cannot follow stale, spoofed, unknown, non-native or changed membership',async()=>{
+ for(const change of [
+   (q,r,d)=>{if(q==='party.status')d.outcomeUnknown=true},
+   (q,r,d)=>{d.reused=true},(q,r,d)=>{d.requestId=''},
+   (q,r)=>{r.partyId=user.uuid},(q,r)=>{if(q==='party.status')r.leader='Different'},
+   (q,r)=>{if(q==='party.status')r.members[1].distance=4},
+   (q,r)=>{if(q==='party.status')r.members[1].sameWorld=false},
+   (q,r,d,f)=>{if(q==='party.roster')f.notice('MC_PARTY_EVENT {"schemaVersion":1,"event":"party_removed"}')},
+   (q,r,d,f)=>{f.add(13000)},(q,r,d,f)=>{f.me.scope='different'},(q,r,d,f)=>{f.me.online=[user]}]){
+  const f=fixture(createDir(),[mate.name]),a=checkedGather(f)
+  assert(!await f.port.reserveReply(a,()=>f.me,checkedRead(f,change)),String(change))
+  assert.deepEqual(readdirSync(f.dir),[])
+ }
+ for(const change of [f=>f.add(61000),f=>f.me.scope='new',f=>f.me.online=[user],f=>f.port.revokeMembership(f.me)]){
+  const f=fixture(createDir(),[mate.name]),a=checkedGather(f)
+  assert(await f.port.reserveReply(a,()=>f.me,checkedRead(f)))
+  change(f)
+  assert(!f.port.maySend(f.me,PARTY_CHAT+' '+a.partyText,true))
+ }
+})
+test('the installed command tool permits no freeform party commands or invented recipient acknowledgements',async()=>{
+ const f=fixture(createDir(),[mate.name]),a=checkedGather(f),h=mock(f)
+ const read=checkedRead(f)
+ h.engine.queryServer=async input=>{
+   const query=input.query===selectors.invitation?'party.status':input.query===selectors.roster?'party.roster':null
+   assert(query)
+   const r=await read({query});r.data.query=input.query;return r
+ }
+ for(const v of [{command:PARTY_CHAT+' hello'},{...a,partyText:'a\nb'},{...a,partyPermit:'other'},{...a,partyText:undefined},{...a,extra:true}]){
+   const result=await h.command(v)
+   assert(result.failed);assert.deepEqual(h.sent,[])
+ }
+ const result=await h.command(a)
+ if(actionSupport){
+   assert.equal(result.failed??false,false,result.text)
+   assert.equal(result.data.recipientConfirmed,false)
+   assert.equal(result.data.localAttemptId,a.partyPermit)
+   assert.equal(result.data.retryable,false)
+   assert.deepEqual(h.sent,[PARTY_CHAT+' '+a.partyText])
+ }else assert(result.failed)
+ assert((await h.command(a)).failed)
+ assert.equal(h.sent.length,actionSupport?1:0)
+})
+
+function separateReports(){
+ const here={key:world,uuid:user.uuid.replace(/1$/,'5')}
+ const there={key:'fixture:other',uuid:user.uuid.replace(/1$/,'6')}
+ const members=[{...user,online:true,distance:0,sameWorld:true,role:'MEMBER',location:{world:here}},
+   {...mate,online:true,role:'LEADER',location:{world:there},sameWorld:false,distanceUnavailableReason:'different_world'}]
+ const r={...remote(),location:{world:here},members}
+ return {personal:r,listing:{...r,...roster,memberDetails:structuredClone(members),members:[mate.uuid,user.uuid]},here}
+}
+function separateGather(edit=()=>{}){
+ const f=fixture(createDir(),[mate.name])
+ const {personal,here,listing}=separateReports()
+ f.me.worldUuid=here.uuid
+ edit(personal,listing,f)
+ f.notice(gather({goal:'arena'}))
+ assert(f.read('party.status',personal))
+ assert(!f.view()?.replyPermit)
+ assert(f.read('party.roster',listing))
+ f.trial(away)
+ const v=f.view()
+ return {f,v,args:{action:'run',command:PARTY_CHAT,partyPermit:v.replyPermit,partyText:'仅供本地验证'}}
+}
+test('distinct confirmed worlds allow only native party acknowledgement, never proximity or player teleport',async()=>{
+ const {f,v,args}=separateGather()
+ assert(v.partnerReady&&v.separateWorlds&&v.replyPermit)
+ assert.equal(v.distance,undefined)
+ assert.match(replyPrompt(v).note,/不同世界/)
+ assert.notEqual(v.command,'/mycli locate tp '+mate.name)
+ const {personal,listing}=separateReports()
+ assert(await f.port.reserveReply(args,()=>f.me,checkedRead(f,(q,r)=>Object.assign(r,q==='party.status'?personal:listing))))
+ assert(f.port.maySend(f.me,PARTY_CHAT+' '+args.partyText,true))
+ assert(!f.port.maySend(f.me,TRAVEL,true))
+ assert(!f.port.maySend(f.me,'/mycli locate tp '+mate.name,true))
+ f.port.finish({data:{outcomeUnknown:true}})
+ const next=fixture(f.dir,[mate.name]), retry=checkedGather(next)
+ assert.equal(retry.partyPermit,undefined,'a fresh instance retains the reply cooldown even for different text')
+ next.add(180001)
+ const retry2=checkedGather(next)
+ assert(retry2.partyPermit)
+ assert(!await next.port.reserveReply(retry2,()=>next.me,checkedRead(next)),'unknown delivery never retried')
+})
+test('unverified distance, inconsistent worlds, stale route and roster changes close the cross-world channel',async()=>{
+ for(const edit of [
+   (r,l,f)=>{delete f.me.worldUuid;delete r.location.world.uuid},
+   (r,l,f)=>{delete f.me.worldUuid;l.location={world:{...r.location.world,uuid:team}}},
+   r=>delete r.members[1].location.world.key,
+   r=>r.members[1].distanceUnavailableReason='unknown',
+   r=>r.members[1].distance=0,
+   (r,l)=>l.memberDetails[1].location.world.uuid=user.uuid,
+   (r,l)=>l.memberDetails[1].location.world.key='fixture:different',
+   (r,l)=>delete l.memberDetails,
+   (r,l)=>l.memberDetails[0].name='Unknown',
+   (r,l)=>l.memberDetails[1].online=false,
+   (r,l)=>l.memberDetails[1].role='MEMBER'
+ ]){
+    const {v}=separateGather(edit)
+    assert(!v.replyPermit,String(edit))
+    assert(!v.separateWorlds)
+ }
+ const {f,args}=separateGather()
+ assert(!await f.port.reserveReply(args,()=>f.me,checkedRead(f)),'moved across worlds between model and dispatch')
+ assert.deepEqual(readdirSync(f.dir),[])
+})
+
+test('vanilla respawn supplies only a key, so two real matching server world UUIDs are mandatory',()=>{
+ const stale=fixture(createDir(),[mate.name])
+ stale.me.worldUuid=user.uuid
+ stale.notice(gather({goal:'arena'}))
+ assert(!stale.read('party.status',separateReports().personal))
+ assert(!stale.view()?.replyPermit)
+ const a=separateGather((r,l,f)=>{delete f.me.worldUuid})
+ assert(a.v.separateWorlds&&a.v.replyPermit)
+ assert.equal(a.f.me.worldUuid,undefined)
+ const b=separateGather((r,l,f)=>{delete f.me.worldUuid;delete l.memberDetails[0].location.world.uuid})
+ assert.equal(b.v.replyPermit,undefined)
+})
+
+test('a model-initiated personal lookup can finish only the missing reads of that same arena gather',async()=>{
+ for(const mode of ['normal','short-uuid','denied','changed-player','generation','late','aborted','foreign','stale',
+   'reused','partial','unknown','sent','not-online','other-goal','fresh-notice','unconfirmed','wrong-peer','new-life','text-only','inbox']){
+   const h=host({writable:true,onRead:(frame,name,calls)=>{
+     const v=frame.facts.partyOpportunity
+     if(calls.length===1){
+       assert.equal(name,selectors.roster)
+       Object.assign(v,{phase:'trial',partnerReady:true,gather:{...v.gather,confirmed:true}})
+       if(mode==='unconfirmed')return {data:{query:name,requestId:'r2',phase:'sent',outcomeUnknown:true}}
+     } else assert.equal(name,'trial.status')
+   }})
+   h.d.identity[1]=mode==='short-uuid'?user.uuid.replaceAll('-',''):user.uuid
+   h.frame.goal.revision=1
+   const v=h.frame.facts.partyOpportunity={phase:'roster',at:10000,noticeAt:5900,peer:mate.name,
+      gather:{goal:'arena',leaderName:mate.name,at:5900,confirmed:false}}
+   const p=remote()
+   const d={query:selectors.invitation,phase:'replied',requestId:'query-current',sentAtMs:9300,
+     arguments:[],command:'/mycli guild party status --json',outcomeUnknown:false,generation:'fixture:3:world',reply:{ok:true,data:p}}
+   if(mode==='foreign')p.selfUuid=team
+   if(mode==='not-online')p.members[1].online=false
+   if(mode==='wrong-peer')v.peer='NotLeader'
+   if(mode==='text-only')delete d.reply.data
+   if(mode==='sent')d.phase='sent'
+   if(mode==='unknown')d.outcomeUnknown=true
+   if(mode==='reused')d.reused=true
+   if(mode==='partial')d.partialReply=true
+   if(mode==='stale')d.sentAtMs=5899
+   h.ctx.seen(h.frame,'mymc_query',{data:d})
+   if(mode==='changed-player')h.d.identity[1]=team
+   if(mode==='other-goal')h.frame.goal.revision++
+   if(mode==='new-life')h.frame.facts.deathLifecycle={phase:'alive',episodeId:'later'}
+   if(mode==='generation')h.d.route.generation++
+   if(mode==='late')v.at=h.frame.nowMs=h.d.sampledAtMs=19300
+   if(mode==='denied')h.d.route.fighting=true
+   if(mode==='fresh-notice')v.gather.at=v.noticeAt=9600
+   const signal=mode==='aborted'?AbortSignal.abort():new AbortController().signal
+   await h.ctx.prepare(h.frame,signal,()=>mode!=='inbox')
+   h.d.route.fighting=false
+   await h.step()
+   assert.deepEqual(h.calls, ['normal','short-uuid'].includes(mode)?[selectors.roster,'trial.status']:
+     mode==='unconfirmed'?[selectors.roster]:[],mode)
+ }
+})
+
+test('an interruption cannot replay a previously dispatched read after the 45 second quiet period',async()=>{
+ const h=host({reply:'unknown'})
+ h.frame.facts.partyOpportunity={phase:'status',at:10000,noticeAt:9900,verifyNotice:'gather',
+    gather:{goal:'arena',at:9900,leaderName:mate.name}}
+ await h.step()
+ h.frame.blocked=true;await h.step();h.frame.blocked=false
+ h.frame.facts.partyOpportunity.at=h.frame.nowMs=h.d.sampledAtMs=56000
+ await h.step()
+ assert.deepEqual(h.calls,[selectors.invitation])
 })

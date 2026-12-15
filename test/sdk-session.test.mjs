@@ -345,3 +345,89 @@ actual('low-health travel counts real SDK movement during a turn without sleepin
     assert.equal(f.host.movingRound(f.first,f.frame),false);
   }
 });
+
+
+actual('the first stationary frame waits only for its own safe transition, without credit for busy motion',async()=>{
+ const f=travelling()
+ f.frame.facts.performanceActivity.mode='busy'
+ assert.equal(f.host.travelReading(f.frame),undefined)
+ const polls=await f.run((facts,n)=>{
+   if(n>=3)facts.performanceActivity.mode='travel'
+   facts.liveQueue.running.pos.x+=2
+ })
+ assert.equal(polls,24)
+ assert.equal(f.host.capabilities().travelStarts,1)
+ assert.equal(f.host.capabilities().travelTransitions,1)
+ assert.equal(f.host.capabilities().travelYields,1)
+ assert.equal(f.host.stats().advanced,0)
+ assert.equal(await f.run(()=>{}),0)
+ const stuck=travelling()
+ stuck.frame.facts.performanceActivity.mode='busy'
+ assert.equal(await stuck.run(facts=>facts.liveQueue.running.pos.x++),4)
+ assert.equal(stuck.host.capabilities().matchedTrips,0)
+ assert.equal(stuck.host.capabilities().travelYields,0)
+ assert.equal(await stuck.run(()=>{}),0)
+ for(const change of [
+    f=>f.partyOpportunity={phase:'status'},f=>f.socialRequest={id:1},f=>f.decisionStability.health=10,
+    f=>f.decisionStability.food=8,f=>f.decisionStability.route.fighting=true,f=>f.decision.state.danger.water=true,
+    f=>f.decision.state.danger.hostileCount=1,f=>f.decisionStability.route.risks.push('danger'),
+    f=>f.liveQueue.running.id++,(f,s)=>s.execution.active[0].id='not-mine',(f,s)=>s.goal.revision++,
+    (f,s)=>s.ready=false,(f,s)=>s.barrier=true,(f,s)=>s.execution.active[0].phase='unknown',
+ ]){
+   const x=travelling()
+   x.frame.facts.performanceActivity.mode='busy'
+   assert.equal(await x.run((facts,n,s)=>change(facts,s)),1,String(change))
+   assert.equal(x.host.capabilities().travelTransitions,0)
+ }
+ const late=travelling()
+ late.frame.facts.performanceActivity.mode='busy'
+ late.frame.nowMs+=1600
+ assert.equal(await late.run(()=>{}),0)
+})
+
+test('a successful same-step read replaces an obsolete occupied advice before context, without idle ticks or credit',()=>{
+  const {frame,view} = series();
+  const calls = [];
+  class FakePlanner {
+    plan({busy,options}) {
+      calls.push(options);
+      return busy ? {stage:'wait',reason:'occupied'} : {stage:'prepare',optionId:options.at(-1).id};
+    }
+  }
+  const host = new CoreGoalAdvice({ActivityPlanner:FakePlanner},()=>view);
+  frame.execution.pendingCalls=1;
+  host.sample(frame);
+  assert.equal(host.snapshot(frame).activity.reason,'occupied');
+  const before=host.stats();
+  host.state.idle={sample(){assert.fail('No idle sampling at model admission');}};
+  frame.execution.pendingCalls=0;
+  view.options.push({id:'meeting',kind:'cooperate',available:true,value:10});
+  host.refreshActivity(frame);
+  assert.equal(host.snapshot(frame).activity.optionId,'meeting');
+  assert.deepEqual(host.stats(),before);
+  assert.equal(host.state.turn,0);
+  assert.equal(host.capabilities().admittedAdvice,1);
+  frame.facts.liveQueue.waiting=[{id:1}];
+  host.refreshActivity(frame);
+  assert.equal(host.snapshot(frame).activity.reason,'occupied');
+  for (const edit of [f=>f.ready=false, f=>f.goal.activation='disarmed', f=>f.goal.phase='paused',
+        f=>delete f.facts.world.key, f=>f.execution.phase='closed']) {
+    const next=structuredClone(frame);edit(next);host.refreshActivity(next);
+  }
+  assert.equal(calls.length,3);
+});
+
+actual('the packed SDK sees a newly offered option before the next poll and retires it on busy',()=>{
+  const {frame,host,view,sample}=series();
+  frame.execution.pendingCalls=1;
+  assert.equal(sample().activity.reason,'occupied');
+  frame.execution.pendingCalls=0;
+  view.options=[{id:'follow-up',kind:'prepare',available:true,value:10}];
+  const before=host.stats();
+  host.refreshActivity(frame);
+  assert.equal(host.snapshot(frame).activity.optionId,'follow-up');
+  frame.facts.performanceActivity.mode='busy';
+  host.refreshActivity(frame);
+  assert.equal(host.snapshot(frame).activity.reason,'occupied');
+  assert.deepEqual(host.stats(),before);
+});

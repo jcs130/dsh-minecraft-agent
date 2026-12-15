@@ -668,3 +668,43 @@ test('reconfiguration serializes async teardown before restart, surfaces SESSION
   assert.equal(noDefault.launches[0].model, 'qwen-max');
   assert.equal(noDefault.launches[0].system1.mode, 'off');
 });
+
+test('player scope and optional party reply survive restart but never travel inside a shared card',async t=>{
+  const f=await fixture(t);
+  const special={...input,address:'micro.kangqiang.site:25702'};
+  const state=await f.setup.save({...special,companionAccounts:'Peer_1，Ally Peer_1',partyReplies:true,contextTokenLimit:'131072'});
+  assert.equal(state.fields.companionAccounts,'Peer_1, Ally');
+  assert.equal(state.fields.partyReplies,true);
+  assert.ok(state.characters.every(c=>!('companionAccounts' in c)&&!('partyReplies' in c)));
+  const ctrl=await createQuickSetup(f.options);t.after(()=>ctrl.close());
+  ctrl.connect();await settled(ctrl);
+  assert.deepEqual(f.launches.at(-1).autonomy,{mode:'continuous',companions:['Peer_1','Ally'],partyReplies:true});
+  assert.equal(f.launches.at(-1).contextTokens,131072);await ctrl.stop();
+  const changed={...state.fields,address:'unrelated.test:25565'};
+  await ctrl.configure(changed);await settled(ctrl);
+  assert.equal(f.launches.at(-1).serverPack,'none');
+  assert.equal(f.launches.at(-1).autonomy.companions,undefined);
+  assert.equal(f.launches.at(-1).autonomy.partyReplies,undefined);
+  await ctrl.stop();await ctrl.configure(special);await settled(ctrl);
+  assert.deepEqual(f.launches.at(-1).autonomy.companions,['Peer_1','Ally']);
+  assert.equal(f.launches.at(-1).autonomy.partyReplies,true);await ctrl.stop();
+  await ctrl.configure({...state.fields,characterId:'new',newSession:true});await settled(ctrl);
+  assert.equal(f.launches.at(-1).autonomy.companions,undefined);
+  assert.equal(f.launches.at(-1).autonomy.partyReplies,undefined);
+});
+
+test('empty, malformed, manual, or unrelated profiles cannot gain permission to answer a team',async t=>{
+  const f=await fixture(t,{modelInfo:async()=>({context:{contextWindow:32768}})});
+  for(const companionAccounts of ['@all','*','/tell','A','longer_than_game_user_name','friend,朋友']){
+    await assert.rejects(f.setup.save({...input,companionAccounts,partyReplies:true}));
+  }
+  await assert.rejects(f.setup.save({...input,contextTokenLimit:80000}));
+  for(const edit of [{companionAccounts:''},{companionAccounts:'Peer_2'},{companionAccounts:'Peer_2',goalMode:'manual',serverMode:'qiandengji'}]){
+    await f.setup.configure({...input,partyReplies:true,contextTokenLimit:'131072',...edit});await settled(f.setup);
+    const c=f.launches.at(-1);
+    assert.equal(c.contextTokens,32768);
+    assert.equal(c.autonomy.partyReplies,undefined);
+    if(edit.goalMode==='manual')assert.equal(c.autonomy.companions,undefined);
+    await f.setup.stop();
+  }
+});
