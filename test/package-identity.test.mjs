@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { MANAGED_CORE_VERSION, MANAGED_CORE_SOURCE_SHA256, CORE_URL } from '../src/managed-core.mjs';
 const require = createRequire(import.meta.url);
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -51,7 +52,12 @@ test('only the two verified GitHub releases can be non-registry dependencies', (
     assert.ok(entry.resolved.startsWith('https://registry.npmjs.org/'), `${path}: ${entry.resolved}`);
   }
   const candidate=sources.candidates.find(c=>c.role==='core'),core=lock.packages['node_modules/agent-mc-world'];
-  assert.equal(core.version,candidate.version);assert.equal(core.version,'0.5.7-rc.160-preview.353');
+  assert.equal(core.version,candidate.version);assert.equal(core.version,MANAGED_CORE_VERSION);
+  assert.equal(candidate.sha256,MANAGED_CORE_SOURCE_SHA256);
+  assert.equal(candidate.url,CORE_URL);
+  assert.equal(CORE_URL,'https://github.com/jcs130/minecraft-ai-friend/releases/download/agent-mc-world-v'+core.version+'/agent-mc-world-'+core.version+'.tgz');
+  assert.equal(readFileSync(new URL('../src/managed-core.mjs', import.meta.url),'utf8').replaceAll('\r\n','\n'),
+    readFileSync(new URL('../lib/plugins/managed-core.mjs', import.meta.url),'utf8').replaceAll('\r\n','\n'));
   assert.equal(core.integrity,candidate.integrity);assert.match(candidate.commit,/^[a-f0-9]{40}$/);
   assert.match(candidate.sha256,/^[a-f0-9]{64}$/);
 });

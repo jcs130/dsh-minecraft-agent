@@ -25,6 +25,8 @@ export function createDshRecovery({ config, sdk, dataDir, sessionId, llm, runtim
   const train = sdk.learning.harnessRecoveryTrainer({
     directory: join(dataDir, 'practice', 'recovery-jobs'), worker: settings.worker, model,
   });
+  // The selected pack maps both task and lifecycle envelopes into its own namespace.
+  const prefix = config.serverPack === 'qiandengji' ? 'mymc' : 'minecraft';
   let loop, identity, advice, closed = false;
   function reset() {
     loop?.close();
@@ -35,8 +37,8 @@ export function createDshRecovery({ config, sdk, dataDir, sessionId, llm, runtim
   function observe(event, facts) {
     const body = runtime();
     if (closed || signal?.aborted || !body || event.run !== body.journal.run) return;
-    if (event.meta?.worldTransition || (loop && event.type === 'minecraft.event' && !body.status().connection?.ready)) return reset();
-    if (event.type !== 'minecraft.task' || event.execution?.terminal !== true ||
+    if (event.meta?.worldTransition || (loop && event.type === prefix + '.event' && !body.status().connection?.ready)) return reset();
+    if (event.type !== prefix + '.task' || event.execution?.kind !== 'task' || event.execution.terminal !== true ||
         event.contextDelivery !== 'deliver' || event.meta?.priorMap || event.meta?.workerOwnedExecution ||
         body.isWorkerExecution?.('task', event.execution.id)) return;
     try {

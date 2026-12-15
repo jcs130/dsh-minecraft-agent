@@ -1,6 +1,6 @@
 {
   "name": "@jcs130/dsh-minecraft-agent",
-  "version": "0.3.0-rc.38",
+  "version": "0.3.0-rc.39",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jcs130/dsh-minecraft-agent.git"
@@ -60,6 +60,8 @@
   },
   "scripts": {
     "build": "node scripts/build-harness.mjs",
+    "core:sync": "node scripts/sync-core.mjs",
+    "release:verified": "node scripts/release-verified.mjs",
     "pack:managed": "node scripts/pack-managed-release.mjs",
     "prepack": "node scripts/build-harness.mjs",
     "prepublishOnly": "node scripts/build-harness.mjs",
@@ -71,6 +73,7 @@
     "lib/plugins/managed-minecraft.mjs",
     "lib/plugins/llm-qwen-local.mjs",
     "lib/plugins/local-voice",
+    "lib/plugins/qiandengji",
     "docs/local-autonomy.md",
     "lib/plugins/managed-core.mjs",
     "lib/plugins/harness-managed-goals.mjs",
@@ -87,6 +90,7 @@
     "lib/plugins/harness-lifecycle.mjs",
     "lib/plugins/harness-goal.mjs",
     "lib/plugins/harness-autonomy.mjs",
+    "lib/plugins/harness-vision.mjs",
     "lib/plugins/harness-reflection.mjs",
     "lib/plugins/harness-improvement.mjs",
     "lib/plugins/harness-method-progress.mjs",
@@ -167,11 +171,12 @@
     "docs/core-viewer-sync-20261027.json",
     "docs/autonomy-viewer-20261028.json",
     "docs/release-rc26.md",
-    "docs/release-rc27.md"
+    "docs/release-rc27.md",
+    "docs/release-rc39.md"
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
-    "agent-mc-world": "https://github.com/jcs130/minecraft-ai-friend/releases/download/agent-mc-world-v0.5.7-rc.160-preview.353/agent-mc-world-0.5.7-rc.160-preview.353.tgz",
+    "agent-mc-world": "https://github.com/jcs130/minecraft-ai-friend/releases/download/agent-mc-world-v0.5.7-rc.160-preview.357/agent-mc-world-0.5.7-rc.160-preview.357.tgz",
     "readable-stream": "4.8.0",
     "zod": "4.6.6",
     "vec3": "0.2.0"

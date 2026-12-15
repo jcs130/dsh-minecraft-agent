@@ -6,11 +6,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { prepareDshNativeStreams } from './dsh-native-streams.mjs';
 
-export const MANAGED_CORE_VERSION = '0.5.7-rc.160-preview.353';
-export const MANAGED_CORE_SOURCE_SHA256 = '6edbc8649150eced4c103dc7ac73f5ab2a17be6d2593260fd6eccea1d79d613d';
+export const MANAGED_CORE_VERSION = '0.5.7-rc.160-preview.357';
+export const MANAGED_CORE_SOURCE_SHA256 = '21a4950bdb364f19f8746969c345084201d8efda5c3e8a9fdbea283de7a67302';
 export const SERVER_PACK_VERSION = '0.5.0-rc.50-preview.110';
 export const SERVER_PACK_SOURCE_SHA256 = '9d66bb46cbe59f8965a0a1b243bfebc0eecbd03e5bcef4f848c41438aaa34482';
-export const CORE_URL = 'https://github.com/jcs130/minecraft-ai-friend/releases/download/agent-mc-world-v0.5.7-rc.160-preview.353/agent-mc-world-0.5.7-rc.160-preview.353.tgz';
+export const CORE_URL = 'https://github.com/jcs130/minecraft-ai-friend/releases/download/agent-mc-world-v0.5.7-rc.160-preview.357/agent-mc-world-0.5.7-rc.160-preview.357.tgz';
 export const SERVER_PACK_URL = 'https://github.com/jcs130/cortico-world-qiandengji/releases/download/cortico-world-mc-task-agent-v0.1.0-rc.149/agent-mc-qiandengji-0.5.0-rc.50-preview.110.tgz';
 export const REQUIRED_CLIENT_CONSOLE_FILES = ['index.html', 'console.css', 'console.js', 'metrics.html', 'metrics.css', 'metrics.js'];
 const REQUIRED_VIEWER_FILES = [
@@ -93,6 +93,22 @@ async function readManifest() {
   }
 }
 
+// Resolve optional SDK entry points from the very same package as /client.
+// An absent declaration is legacy support. A broken declared entry is an
+// installation error, never a reason to silently switch to a second SDK.
+export async function loadCoreAutonomy(requireCore = createRequire(import.meta.url)) {
+  const metadata = requireCore('agent-mc-world/package.json');
+  if (!Object.hasOwn(metadata.exports ?? {}, './autonomy')) return undefined;
+  const api = await import(pathToFileURL(requireCore.resolve('agent-mc-world/autonomy')).href);
+  if (api.AutonomySession !== undefined) {
+    for (const key of ['observe','advise','admitted','inspected','outcome','routeReview','sample','changeNeeded']) {
+      if (typeof api.AutonomySession?.prototype?.[key] !== 'function')
+        throw Error('Incompatible agent-mc-world/autonomy: missing AutonomySession.' + key);
+    }
+  }
+  return api;
+}
+
 /** Load the pinned, bundled managed core. The ordinary core remains a separate dependency. */
 export function loadManagedMinecraftCore() {
   if (loading) return loading;
@@ -119,7 +135,7 @@ export function loadManagedMinecraftCore() {
       || typeof client.MinecraftAgentClient !== 'function' || typeof mcp.createMinecraftMcpServer !== 'function') {
       throw Error('托管核心版本缺少任务和等待能力。请重新安装插件归档。');
     }
-    return { client, mcp, decisions, learning, version: MANAGED_CORE_VERSION };
+    return { client, mcp, decisions, learning, autonomy: await loadCoreAutonomy(requireCore), version: MANAGED_CORE_VERSION };
   });
   loading.catch(() => { loading = undefined; });
   return loading;

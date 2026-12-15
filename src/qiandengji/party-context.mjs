@@ -1,0 +1,115 @@
+// Project the installed SDK's verified choices into the current DSH turn.
+// No chat parsing, synthetic notices, goal edits or separate decision loop.
+import {journalScope} from '../qiandengji-access.mjs'
+import {publicQuery,readPartyQuery} from './party-selectors.mjs'
+import {inviteCheck} from './invite-check.mjs'
+import {ACCEPT,TRAVEL,isMeeting} from './party.mjs'
+
+// The plan has already been checked against the signed-in player. Do not
+// present a second status read as the next step, especially to a slow model.
+// No action, invitation, consent or acknowledgement is synthesized here.
+export function invitationDecision(v) {
+  if (!v?.permit || v.command !== ACCEPT || !['decide', 'recheck'].includes(v.phase)) return ''
+  const state = v.phase === 'decide'
+    ? '本人的有效邀请、邀请人和双方在线状态已核对。'
+    : '邀请核验已过短时效。选择接受时会先用原决策重新核验，任何变化都会取消提交。'
+  return state + '现在自主决定一次。愿意且安全时可以直接选本次接受选项，无需重查名单或计划。暂缓或谢绝时保留主线，有可达且获准的通道再简短说明一次。不用重复邀请或喊话。只有提交后再核对本人是否真的入队。'
+}
+
+// A suggestion to the SDK planner, not an activity loop. Only the personal
+// two-player roster can promote an inspection to a collaboration opportunity.
+export function partyOption(v, now, canAct) {
+  if (!v || !Number.isSafeInteger(v.at) || now < v.at || now - v.at > 3500) return
+  const value=v.gather || (Number.isSafeInteger(v.noticeAt) && now>=v.noticeAt && now-v.noticeAt<60000) ? 10 : 8
+  const base={id:'peer/party',available:true,value}
+  if(['status','plan','roster','trial','check-only'].includes(v.phase))return {...base,kind:'inspect'}
+  if(['decide','recheck'].includes(v.phase))return canAct
+    ? {...base,kind:'prepare',value:10} : undefined
+  if(!['meet-team','bridge','platform','approach'].includes(v.phase))return
+  const ready=v.partnerReady===true && (!v.gather || v.gather.confirmed===true)
+  if(!ready || (!canAct && ['meet-team','approach'].includes(v.phase)))return {...base,kind:'inspect'}
+  return {...base,kind:'cooperate',partnerReady:true}
+}
+
+export function partyContext({tools,current,eligible,read,actionSupport,selectors}) {
+  const tool=name=>tools.some(t=>t.name===name)
+  if(!tool('mymc_query'))return
+  const writes=actionSupport&&tool('mymc_command')
+  const pending=inviteCheck()
+  const stats={mode:writes?'guarded':'read-only',reads:0,replies:0,unresolved:0}
+  let inflight
+  function sample(frame) {
+    const context=journalScope(frame), now=frame?.nowMs??Date.now()
+    if(!context||!eligible(frame))return
+    const {decisionStability:d,partyOpportunity:v}=frame.facts
+    if(!(d.health>=16&&d.food>=10)||d.route?.fighting!==false||d.route?.windowOpen!==false||
+       d.route?.cursorOccupied!==false||d.route.hold||d.route.environment||d.route.task||
+       d.position?.length!==3||!d.position.every(Number.isFinite))return
+    const party=Number.isSafeInteger(v?.at)&&now>=v.at&&now-v.at<=3500?v:undefined
+    if(v&&!party)return
+    return {context,now,health:d.health,food:d.food,attention:'idle',route:d.route,f:{position:d.position},party}
+  }
+  return {
+    stats,
+    activity({action}={}) {
+      const view=sample(current())
+      const option=partyOption(view?.party,view?.now,writes && !!view?.party?.permit)
+      if(!option)return
+      // Do not replace the current goal/stage or attribute an unrelated walk
+      // to a group simply because another player sent an invitation.
+      return { supplemental:true, options:[option],
+        ...(action?.args?.partyPermit ? {goalOptionId:null} : {}) }
+    },
+    seen(frame,name,value) {
+      if(!['mymc_query','mymc_query_receipt'].includes(name)||value?.data?.query!==selectors.invitation)return
+      const context=journalScope(frame)
+      if(context)pending.seen({context})
+    },
+    async prepare(frame,signal) {
+      if(inflight||signal?.aborted)return false
+      const start=sample(frame)
+      if(!start){pending.reset();return false}
+      if(!pending.pending&&!pending.observe(start)&&!pending.resume(start))return false
+      const s=sample(current())
+      if(!s||s.context!==start.context||signal?.aborted){pending.reset();return false}
+      inflight=true
+      let attempted=false
+      try{
+        await pending.tick(s,async input=>{
+          if(signal?.aborted||sample(current())?.context!==start.context)return
+          attempted=true
+          stats.reads++
+          let reply
+          try{reply=await readPartyQuery(input,selectors,q=>read(q,signal))}
+          finally{
+            const d=reply?.data
+            if(!reply?.failed&&!d?.busy&&!d?.reused&&d?.query===input.query&&d?.requestId&&
+               d.phase==='replied'&&d.outcomeUnknown===false&&d.reply?.ok===true)stats.replies++
+            else stats.unresolved++
+          }
+          return reply
+        })
+        return attempted
+      }finally{inflight=false}
+    },
+    text() {
+      const v=sample(current())?.party
+      if(!v)return ''
+      const result={phase:v.phase,peer:v.peer,onlineRoster:v.partnerReady===true}
+      if(v.gather)result.gather={goal:v.gather.goal??'here',confirmed:v.gather.confirmed===true}
+      if(v.phase==='status'||v.phase==='check-only')result.read={query:'party.status'}
+      if(v.phase==='plan')result.read={query:'party.plan',arguments:v.names}
+      if(v.phase==='roster')result.read={query:'party.roster'}
+      if(v.phase==='trial')result.read={query:'trial.status'}
+      if(result.read)result.read.query=publicQuery(result.read.query,selectors)
+      if(v.phase==='bridge')result.point=v.point
+      if(v.preparation)result.preparation=v.preparation
+      if(writes&&v.permit&&(v.command===ACCEPT||v.command===TRAVEL||isMeeting(v.command)))
+        result.choice={tool:'mymc_command',args:{action:'run',command:v.command,partyPermit:v.permit}}
+      if (result.choice && invitationDecision(v)) result.decision = invitationDecision(v)
+      if (result.choice && v.phase === 'approach' && v.gather?.confirmed)
+        result.decision = '队长约在试炼入口。若愿意同行，可选择本次前往选项。出发前会重新核对本人队伍、在线名单与试炼状态，任一项变化都停止。继续主线或暂缓也可以。'
+      return JSON.stringify({...result,guide:'由你决定是否同行。优先脱险，保留本人任务。read 只用 mymc_query。仅有 choice 时可按原样选择一次，未知不重发。同队、到台和共同入场分别需要本人回执。'})
+    }
+  }
+}

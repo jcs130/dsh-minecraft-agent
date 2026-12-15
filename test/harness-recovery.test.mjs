@@ -56,8 +56,9 @@ test('isolated resource executor measures 2 → 3 oak logs for a drop and a held
 });
 
 // Synthetic receipt fixtures only. The SDK runs the replay, scoring and lifecycle.
-async function rig(t, approve = true) {
+async function rig(t, approve = true, serverPack = 'none') {
   const config=configuration(), dataDir=await scratch(t);
+  config.serverPack=serverPack;
   config.harness2.adoptRecovery=approve;
   let clock=Date.now(), count=0;
   const facts={experience:{scope:{realm:'realm',account:'offline:test',agent:'fixture'}},
@@ -89,12 +90,28 @@ async function rig(t, approve = true) {
       why:success?null:'noStand',observedEffect:{schema:'agent-mc-observed-effect/v1',skill:'goto',
         dimension:opts.world??facts.world.key,at:[20,30,5],before:sample(1),after:sample(moved?20:1),
         changed:{position:moved},goalVerified:false}};
-    service.observe({run:'current',type:'minecraft.task',contextDelivery:'deliver',meta:opts.meta,
+    service.observe({run:'current',type:opts.type??'minecraft.task',contextDelivery:opts.delivery??'deliver',meta:opts.meta,
       execution:{kind:'task',id,terminal:true,phase:opts.phase??(success?'completed':'blocked'),
         evidence:{steps:opts.empty?[]:[step]}}},()=>facts);
   }
-  return {service,send,facts,count:()=>count,advance:ms=>clock+=ms};
+  return {service,send,facts,body,count:()=>count,advance:ms=>clock+=ms};
 }
+
+test('only the configured body task namespace feeds recovery and disconnect retires advice',async t=>{
+  const {service,send,count,body}=await rig(t,false,'qiandengji');
+  const task={type:'mymc.task'};
+  send('a','fail',task);
+  send('wrong'); send('fake','fail',{type:'myother.task'});
+  send('history','fail',{...task,delivery:'archive'});
+  send('worker','fail',{...task,meta:{workerOwnedExecution:true}});
+  assert.equal(service.snapshot().starts.length,0);
+  send('b','fail',task);await service.idle();
+  assert.equal(count(),1);
+  send('try','fail',task);assert.ok(service.context());
+  body.status=()=>({connection:{ready:false}});
+  service.observe({run:'current',type:'mymc.event'},()=>{throw Error('offline')});
+  assert.equal(service.snapshot(),undefined);
+});
 
 test('distinct failures launch asynchronously, offline replay stays unadopted, two field wins permit reuse then two losses withdraw', async t => {
   const {service,send,count}=await rig(t);

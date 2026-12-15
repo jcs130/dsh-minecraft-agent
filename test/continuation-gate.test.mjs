@@ -75,3 +75,53 @@ test('an owned disarmed hold can wake on a buffered event, with no synthetic or 
   assert.equal(await f.tick(), false);
   assert.deepEqual(f.calls, ['edit', 'resume']);
 });
+
+
+// When the DSH round driver races a host disarm it restores the generated
+// context (and only that context) to next-step, without entering the round.
+const returnedSnapshot = () => ({
+  id: 'e2810517-18f6-47e5-a7e1-2c34eefbcdc5', role: 'user',
+  source: {kind: 'runtime-context', form: 'snapshot',
+    sections: ['minecraft:autonomy','minecraft:fact-updates','minecraft:events','minecraft:retry-evidence',
+      'minecraft:method-progress','minecraft:host-policy','minecraft:plan-review'].map(name => ({name}))},
+  content: [{ type: 'text', text: 'runtime snapshot' }],
+});
+function held() {
+  const f = fixture();
+  f.frame.ownedHold = f.continuation.hold;
+  f.frame.ownedHold.reason = 'noop';
+  f.agent.inbox.nextStep.push(returnedSnapshot());
+  return f;
+}
+test('a single DSH-restored snapshot cannot deadlock an owned rest, including a durable extension', async () => {
+  for (const limited of [false,true]) {
+    const f = held();
+    if (!limited) f.goal.roundsStarted = 25;
+    const prior = structuredClone(f.agent.inbox);
+    assert.equal(await f.tick(), true);
+    assert.deepEqual(f.calls, limited ? ['edit','resume'] : ['resume']);
+    assert.deepEqual(f.agent.inbox, prior, 'only DSH may claim the restored input');
+    assert.equal(await f.tick(), false);
+  }
+});
+test('queued human input, wrong owner, pause, work or another restored context cannot authorize a resume', async () => {
+  for (const mutate of [
+    f => { f.frame.ownedHold = null; }, f => { f.goal.revision++; },
+    f => { f.goal.phase = 'paused'; }, f => { f.frame.ready = false; },
+    f => { f.agent.inbox.nextStep.push(returnedSnapshot()); },
+    f => { f.agent.inbox.nextStep[0].source.kind = 'mc-harness'; },
+    f => { f.agent.inbox.nextStep[0].source.sections = []; },
+    f => { f.agent.inbox.nextStep[0].source.sections.push({name:'other:context'}); },
+    f => { f.agent.inbox.nextStep[0].content.push({type:'image'}); },
+    f => { f.agent.inbox.nextTurn.push({role:'user'}); },
+    f => { f.execution.activeCount = 1; }, f => { f.advice.pendingBody = {requestId:'unknown'}; },
+    f => { f.frame.facts = {decisionStability:{guards:{nativePending:true}}}; },
+  ]) {
+    const f = held(); mutate(f);
+    assert.equal(await f.tick(), false);
+    assert.deepEqual(f.calls, []);
+  }
+  const f = held();
+  assert.equal(await f.tick(false, async () => f.agent.inbox.nextStep.push({role:'user'})), false);
+  assert.deepEqual(f.calls, ['edit']);
+});

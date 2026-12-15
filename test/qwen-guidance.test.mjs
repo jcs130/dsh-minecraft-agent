@@ -89,3 +89,20 @@ test('packaged Qwen only projects opted-in native snapshots, including on retrie
   assert.deepEqual(bodies[1].messages.map(m=>m.content),project(messages).map(render))
   assert.ok(bodies[1].messages[1].content.length<bodies[0].messages[1].content.length)
 })
+
+test('only identical method instructions can be referenced, never the methods, receipts or storage state',()=>{
+ const input=(n,version='v1')=>{
+   const msg=snapshot(n)
+   const sections=[...msg.source.sections,{name:'minecraft:method-progress',text:JSON.stringify({
+     protocol:'dsh-mc-method-progress/'+version,guidance:rule,storageError:n===3,pending:[{id:'original-'+n,result:'unknown'}]
+   })}]
+   return {...msg,source:{...msg.source,sections},content:text(head+sections.map(s=>s.text).join('\n\n'))}
+ }
+ const source=[input(1),input(2),input(3),input(4,'next'),input(5)]
+ const pre=structuredClone(source)
+ const values=project(source).map(msg=>JSON.parse(msg.content[0].text.split('\n\n').at(-1)))
+ assert.deepEqual(values.map(x=>x.guidance===rule),[true,false,false,true,true])
+ assert.deepEqual(values.map(x=>x.pending[0].id),[1,2,3,4,5].map(n=>'original-'+n))
+ assert.equal(values[2].storageError,true)
+ assert.deepEqual(source,pre)
+})

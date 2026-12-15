@@ -7,27 +7,28 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { EventCondenser as EventCondenserFallback } from './event-condenser-fallback.mjs';
 import { prepareDshNativeStreams } from './dsh-native-streams.mjs';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
-import { HarnessBridge, observationTool, RetryEvidenceContext, disposeHostResources, nativeSessionHistory, gameToolConcurrencySafe, nativeToolContext, renderReceipt, renderQueryReceipt, mcpResultDecision, retireLiveFacts, measuredStream, abortableDelay, MinecraftEventInbox, deliverOperatorRequest, agentModelOptions, modelToolSchema } from './harness-bridge.mjs';
+import { HarnessBridge, observationTool, RetryEvidenceContext, disposeHostResources, nativeSessionHistory, gameToolConcurrencySafe, nativeToolContext, renderReceipt, renderInventoryReceipt, renderQueryReceipt, mcpResultDecision, retireLiveFacts, measuredStream, abortableDelay, MinecraftEventInbox, deliverOperatorRequest, agentModelOptions, modelToolSchema } from './harness-bridge.mjs';
 import { connectionPreference, openHostConsole } from './harness-panel.mjs';
 import { HostLifecycle } from './harness-lifecycle.mjs';
-import { AutonomousContinuation, AutonomousWake, CoreGoalAdvice, continuationGate, readAutonomyState, watchGameDispatch } from './harness-autonomy.mjs';
+import { verifiedLocalVision } from './harness-vision.mjs';
+import { AutonomousContinuation, AutonomousWake, CoreGoalAdvice, continuationGate, progressReadResult, readAutonomyState, watchGameDispatch } from './harness-autonomy.mjs';
 import { EvidenceReflection, installEvidenceReflection } from './harness-reflection.mjs';
 import { installImprovementContext } from './harness-improvement.mjs';
 import { MethodProgress, installMethodProgress } from './harness-method-progress.mjs';
 import { installPlanReview, planReviewEvidence } from './harness-plan-review.mjs';
 import { installDecisionReview,decisionReviewNotice } from './harness-decision-review.mjs';
 import { minecraftCompactionBackend } from './harness-compaction.mjs';
-import { AppendOnlyFactsContext,installTextReadRecovery } from './harness-context.mjs';
+import { AppendOnlyFactsContext,ModelEventWindow,installTextReadRecovery } from './harness-context.mjs';
 import { evidenceCompactionBackend } from './harness-handoff.mjs';
 import { playConfig } from './play-defaults.mjs';
-import { qiandengjiAccess, verifyQiandengjiConnection, publicAccessState } from './qiandengji-access.mjs';
+import { createJournalResume, needsPartyAdapter, qiandengjiAccess, verifyQiandengjiConnection, publicAccessState } from './qiandengji-access.mjs';
 import { activateConfiguredGoal, applyGoalControl, prepareOperatorGoal, settleHostGoal, GoalWrapUp, stageFollowup, installContinuousGoalAuthority, nativeGoalPluginForMode, canRejectPreStep } from './harness-goal.mjs';
 import {PermissionRecovery,installPermissionRecovery} from './harness-permission-recovery.mjs';
 import {createQuickSetup,attachQuickSetup} from './quick-setup.mjs';
 import {composeMinecraftAgent,constrainMinecraftTools,minecraftPlanningGuidance,configuredBody,rejectConfiguredAdapters} from './harness-composition.mjs';
 import {conversationDirectory} from './profile-settings.mjs';
 import { boundCharacterCard, MEMORY_KINDS } from './character-cards.mjs';
-import { MANAGED_CORE_VERSION, loadManagedMinecraftCore, managedMinecraftCoreAvailable } from './managed-core.mjs';
+import { MANAGED_CORE_VERSION, loadCoreAutonomy, loadManagedMinecraftCore, managedMinecraftCoreAvailable } from './managed-core.mjs';
 import { createManagedGoalDelivery, createManagedGoalOptions, isManagedTaskEvent, managedVerification } from './harness-managed-goals.mjs';
 import { listDshModels, createSystem1Port, createSystem1CombatLoop } from './harness-system1.mjs';
 import { createPluginUpdater } from './plugin-updater.mjs';
@@ -56,6 +57,14 @@ export async function applyWithBody(ctx, options = {}, adapter) {
   if (!configFile || quickSetup) throw Error('applyWithBody requires a private configFile without quickSetup');
   const config = JSON.parse(readFileSync(resolve(configFile), 'utf8'));
   return startConfiguredAgent(ctx, config, undefined, { adapter, bodyId, serverId });
+}
+
+/** Trusted in-process hosts only. Never deserialize callbacks from game or user data. */
+export async function applyWithObserver(ctx, options, observer) {
+  rejectConfiguredAdapters(options);
+  if (!options?.configFile || options.quickSetup || typeof observer !== 'function')
+    throw Error('applyWithObserver requires a private configFile and an in-process observer');
+  return startConfiguredAgent(ctx, JSON.parse(readFileSync(resolve(options.configFile), 'utf8')), observer);
 }
 
 /** DSH owns the session and permissions. The SDK owns the game and body. */
@@ -125,7 +134,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
   const { dataDir } = body;
   const core = config.managedGoals ? await loadManagedMinecraftCore()
     : { client: defaultCoreClient, mcp: defaultCoreMcp, version: defaultCoreVersion,
-      decisions: defaultCoreDecisions, learning: await import('agent-mc-world/learning') };
+      decisions: defaultCoreDecisions, learning: await import('agent-mc-world/learning'), autonomy: await loadCoreAutonomy(require) };
   const { client: coreClient, version: coreVersion } = core;
   const { MINECRAFT_CLIENT_DEFAULTS, serveClientConsole } = coreClient;
   const { createMinecraftMcpServer } = core.mcp;
@@ -187,30 +196,48 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
   // Enabling the host explicitly enables its body unless the caller supplied
   // enabled:false for an offline SDK/engine fixture. Neutral SDK defaults stay inert.
   const minecraft={enabled:true,...config.minecraft};
+  const vision = await verifiedLocalVision(config, { attachments: ctx.get?.('attachments'), signal: lifetime.signal });
   const runtimeOptions = { dataDir: join(dataDir, 'body'), timezone: config.timezone ?? 'Asia/Shanghai',
     agentName: config.name, log, modelFacts: { model: () => config.model,
-      contextWindow: () => config.contextTokens, accepts: () => false },
+      contextWindow: () => config.contextTokens, accepts: vision.accepts },
     ...companionOptions(config, coreClient),
-    ...(recovery ? { eventObservers: [recovery.observe] } : {}),
+    ...(recovery || typeof onRuntime?.onWorldEvent === 'function'
+      ? { eventObservers: [recovery?.observe, onRuntime?.onWorldEvent].filter(fn => typeof fn === 'function') } : {}),
     ...(decisions ? { decisions, decisionHistoricalContext: false } : {}) };
+  let packQueries, partyBridge;
   if (config.serverPack === 'qiandengji') {
-    const { MymcAgentRuntime, MYMC_DEFAULTS, readServerGuide } = await import('agent-mc-qiandengji');
+    const { MymcAgentRuntime, MYMC_DEFAULTS, readServerGuide, QIANDENGJI_SERVER_QUERIES } = await import('agent-mc-qiandengji');
+    packQueries = QIANDENGJI_SERVER_QUERIES;
     cfg = merge(MYMC_DEFAULTS, minecraft);
-    runtime = new MymcAgentRuntime({ ...runtimeOptions, cfg });
+    let world = onRuntime?.createQiandengjiWorld?.({ ...runtimeOptions, cfg });
+    if (!world && !onRuntime && needsPartyAdapter(config, packQueries, body.injected)) {
+      const {createPartyWorld} = await import('./qiandengji/party-world.mjs');
+      const {actionSupport,selectors} = await import('./qiandengji/party-engine.mjs');
+      const {partyContext} = await import('./qiandengji/party-context.mjs');
+      world = createPartyWorld({...runtimeOptions, cfg});
+      partyBridge = ports => partyContext({...ports, actionSupport, selectors});
+    }
+    runtime = new MymcAgentRuntime({ ...runtimeOptions, cfg }, world);
     if (portalAccess) onboarding = readServerGuide('onboarding').text;
   } else if (!config.serverPack || config.serverPack === 'none') {
     cfg = merge(MINECRAFT_CLIENT_DEFAULTS, minecraft);
     runtime = body.create(coreClient, { ...runtimeOptions, cfg });
   } else throw Error('Unknown explicit Minecraft server pack');
   onRuntime?.(runtime);
+  let mcpRuntime=runtime, toolConfig=config.tools;
+  if(config.serverPack==='qiandengji'){
+    const {companionSurface,companionFilters}=await import('./qiandengji/companion-surface.mjs');
+    mcpRuntime=companionSurface(runtime);
+    toolConfig=companionFilters(config.tools);
+  }
   const verification = config.managedGoals ? managedVerification(coreClient, runtime) : undefined;
   const taskAgent = config.managedGoals ? createManagedGoalOptions({
     verify: verification.verify,
     llm: ctx.llm, route: agentOptions, sessionId, signal: lifetime.signal,
-    tools: selectTools(runtime.tools(), config.tools).filter(t => !t.name.endsWith('_practice')).map(tool => tool.name),
+    tools: selectTools(mcpRuntime.tools(), toolConfig).filter(t => !t.name.endsWith('_practice')).map(tool => tool.name),
   }) : undefined;
   // Newer cores advertise the compact catalogue themselves; older ones ignore the option.
-  const server = createMinecraftMcpServer(runtime, coreVersion, { turnOwnership: 'host', ...(taskAgent ? { taskAgent } : {}),
+  const server = createMinecraftMcpServer(mcpRuntime, coreVersion, { turnOwnership: 'host', ...(taskAgent ? { taskAgent } : {}),
     ...(lean ? { catalog: 'compact', compact: { descriptionChars: config.tools?.descriptionChars ?? 300, parameterChars: config.tools?.parameterChars ?? 80 } } : {}) });
   const client = new Client({ name: 'dsh-minecraft-agent', version: adapterVersion });
   const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
@@ -227,7 +254,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
   if(config.context?.factsMode==='updates'&&!appendFacts)throw Error('This core does not provide public fact-update contracts');
   let factContext;
   const prefix = await runtime.environment({ turnOwnership: 'host' }) + (onboarding ? '\n\n' + onboarding : '')
-    + '\n\n' + minecraftPlanningGuidance(selectTools(tools, config.tools))
+    + '\n\n' + minecraftPlanningGuidance(selectTools(tools, toolConfig))
     + (managedGoals ? '\n\n主人交给你一个需要独立推进的 Minecraft 目标时，用 minecraft_task 的 start 保留原意派工；受理后继续对话，等待终态通知。工具回执与已核验目标是不同证据，reported 表示模型报告、仍待核验。已知的一步行动继续直接使用现有游戏工具。' : '')
     + (appendFacts?'\n\n'+coreClient.FACT_UPDATE_GUIDANCE:'');
   const persona = readFileSync(resolve(config.personaFile), 'utf8');
@@ -255,18 +282,19 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
     disable: eventsConfig.disable ?? [],
     rules: (eventsConfig.rules ?? []).map(rule => ({ id: rule.id, action: rule.action, match: new RegExp(rule.match, rule.flags ?? '') })) });
   let shownCursor = 0, renderedCursor = 0;
+  const eventWindow = new ModelEventWindow();
   const eventTail = eventsConfig.tail ?? 2;
   let wrapUpSteps = 1;
   const goalWrapUp = new GoalWrapUp();
-  let activeTurn = null;
+  let activeTurn = null, travelStart;
   const quiet = /_(tool_help|help|memory|knowledge|life|connection|protocol|options|bag|queue|goal|blocked|observe|risk|hear|messages|attention|query)$/;
   const gameToolNames = new Set(tools.map(t => t.name));
   const noop = new NoopRounds(config.noopRoundLimit ?? 3, name => gameToolNames.has(name) && !quiet.test(name));
   // Goal mutations are applied between turns, never inside a running tool call or event dispatch.
-  const closeSessionGoal = (reason, disposition = 'pause') => {
+  const closeSessionGoal = (reason, disposition = 'pause', nativeId) => {
     const goal = currentGoal();
     if (goal?.phase === 'active' && goal.activation === 'armed')
-      pendingGoalClose ??= { reason, disposition, id: goal.id, revision: goal.revision };
+      pendingGoalClose ??= { reason, disposition, id: goal.id, revision: goal.revision, nativeId };
   };
   const settleGoalClose = () => {
     const pending = pendingGoalClose; pendingGoalClose = null; wrapUpSteps = 1;
@@ -275,6 +303,16 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
       const current = currentGoal();
       if (current?.id !== pending.id || current.revision !== pending.revision ||
           current.phase !== 'active' || current.activation !== 'armed') return;
+      if (pending.nativeId) {
+        if (continuation.owns(current) && !paused && !shuttingDown && !lifetime.signal.aborted &&
+            !handle.agent.inbox?.nextStep?.length && !handle.agent.inbox?.nextTurn?.length &&
+            advice.ownedWalk(adviceFrame()) === pending.nativeId &&
+            continuation.rest('step-window', {goals:ctx.goals, agent:handle.agent}, 250)) {
+          advice.sessionStats.nativeWaits++;
+          noop.reset();
+        }
+        return;
+      }
       if (pending.disposition !== 'complete' && continuation.owns(current)) {
         continuation.rest(pending.reason.includes('consecutive rounds') ? 'noop' : 'no-progress', { goals: ctx.goals, agent: handle.agent });
         return;
@@ -324,7 +362,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
   const retryEvidence=new RetryEvidenceContext();
   const planReview=typeof coreClient.PlanReviewBook==='function'?new coreClient.PlanReviewBook():null;
   const readProgress=coreClient.ReadProgressBook?new coreClient.ReadProgressBook():null;
-  const selectedGameTools=selectTools(tools,config.tools);
+  const selectedGameTools=selectTools(tools,toolConfig);
   const textPaging=selectedGameTools.some(t=>t.name.endsWith('_read_text'))&&typeof coreClient.renderToolTextPage==='function';
   const reflectionFile=join(conversationDir,'reflection-selections.json');
   const permissionFile=join(conversationDir,'permission-recovery.json');
@@ -340,14 +378,32 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
   const statusFile = join(dataDir, 'status.json');
   // DSH may dispose the goal service before this plugin during shutdown; status must still be writable.
   const currentGoal = () => { try { return handle ? ctx.goals.get(handle.agent) : undefined; } catch { return undefined; } };
-  const advice = new CoreGoalAdvice(coreClient);
+  // The optional pack can add a verified option, never a second planner.
+  const activity = onRuntime?.activity ?? (partyBridge ? input => partyResume?.activity(input) : undefined);
+  const advice = new CoreGoalAdvice(coreClient, activity, core.autonomy);
   const selfWake = new AutonomousWake({ config, sessionId, continuation, advice, createMessage: createUserMessage });
   wakeStats.autonomous = selfWake.stats;
   const adviceFrame = () => {
     const state = readAutonomyState(runtime, body.injected);
-    return { ...state, goal: currentGoal(), managedPending: managedGoals?.hasPending(),
+    const goal = currentGoal();
+    return { ...state, goal, managedPending: managedGoals?.hasPending(),
+      ownedHold: continuation.owns(goal) ? continuation.hold : null,
       ready: state.ready && !paused && !shuttingDown && !lifetime.signal.aborted };
   };
+  const partyResume = partyBridge?.({ tools: selectedGameTools, current: adviceFrame,
+    eligible: frame => !paused && !shuttingDown && !pendingGoalClose && !archived() &&
+      continuation.owns(frame.goal) && !advice.idleBlocked(frame) && !frame.facts?.socialRequest &&
+      frame.facts?.performanceActivity?.mode === 'idle',
+    read: (args, signal) => runtime.call('mymc_query', args, { signal: AbortSignal.any([signal, lifetime.signal]) }) });
+  const journalResume = createJournalResume({config, definitions: packQueries,
+    tools: selectedGameTools, injected: body.injected, current: adviceFrame,
+    eligible: frame => !paused && !shuttingDown && !pendingGoalClose && !archived() &&
+      continuation.owns(frame.goal) && !advice.idleBlocked(frame) && !frame.facts?.partyOpportunity &&
+      !frame.facts?.socialRequest && frame.facts?.performanceActivity?.mode === 'idle' &&
+      !frame.facts?.decisionStability?.route?.windowOpen && !frame.facts?.decisionStability?.route?.cursorOccupied &&
+      (!onRuntime || onRuntime.allowJournalResume?.() === true),
+    read: (args, signal) => runtime.call('mymc_query', args, { signal: AbortSignal.any([signal, lifetime.signal]) }),
+    inspect: (name, args, result) => onRuntime?.inspect?.(name, args, result) });
   const archived = () => ctx.get?.('workspaceRegistry')?.archivedSessionIds?.includes?.(sessionId) === true;
   const wakeFrame = turn => ({ ...adviceFrame(), agent: handle?.agent, agents: ctx.agents,
     blocked: !!pendingGoalClose || bridge.closed || archived() ||
@@ -471,11 +527,12 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
         if (execution?.phase === 'started') return JSON.stringify([goal.id, goal.revision, execution.run, execution.generation]);
       },
     });
+    if (partyResume) agentCtx.systemPrompt.context({ name: 'minecraft:party', order: 9988, text: partyResume.text });
     agentCtx.systemPrompt.context({ name: 'minecraft:autonomy', order: 9989,
       text: () => JSON.stringify({ ...continuation.snapshot(), coreAdvice: advice.snapshot(adviceFrame()),
         dispatch: dispatch ? dispatch.snapshot() : undefined,
         guidance: continuation.policy.continuous
-          ? '持续自主目标由主人结束，没有累计轮数上限。游戏内阶段完成只记录阶段成果，不结束宿主长期目标，不调用 update_goal complete；继续观察、规划和执行下一阶段。主人通过原生目标控制结束或明确暂停仍具有效力。无进展时核对原任务结果并换方案，必要时用事件工具有界等待，不反复提交未知动作。休整和窗口轮换不是目标完成。'
+          ? '持续自主目标由主人结束，没有累计轮数上限。游戏内阶段完成只记录阶段成果，不结束宿主长期目标，不调用 update_goal complete；继续观察、规划和执行下一阶段。主人通过原生目标控制结束或明确暂停仍具有效力。按 coreAdvice 核对最近证据。arrival 只表示移动结果，未证明任务完成。changeNeeded 时先考虑换路、准备或另一件能验证的小事。未知动作只查原 ID。队列已空且结果未变时不反复查询，等待明确事件或核对真正的阻塞原因。休整和窗口轮换不是目标完成。'
           : '按主人配置的有限预算运行，预算用尽不等于目标完成。' }) });
     // The complete section deliberately includes every stable game instruction, byte for byte.
     // Dynamic facts use DSH named snapshots at the request tail and remain in its durable log.
@@ -490,7 +547,9 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
       text:()=>JSON.stringify(retryEvidence.snapshot())});
     agentCtx.systemPrompt.context({ name: 'minecraft:events', order: 9991,
       text: () => JSON.stringify({ run: runtime.journal.run, nextCursor: eventCursor, events: (() => {
-        const list = (coreClient.compactEvents ?? compactEvents)(condenser.since(shownCursor, eventTail), view.events, view.eventChars, runtimeOptions.timezone);
+        const events = inbox.present(condenser.since(shownCursor, eventTail), condenser.since(0, 0),
+          runtime.journal.run, view.events);
+        const list = (coreClient.compactEvents ?? compactEvents)(events, view.events, view.eventChars, runtimeOptions.timezone);
         renderedCursor = Math.max(renderedCursor, ...list.map(e => e.cursor ?? 0)); return list;
       })() }) });
     const gameTools = new Set(tools.map(tool => tool.name));
@@ -506,10 +565,15 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
         : slimToolSchema(modelToolSchema(spec.inputSchema), view.parameterChars);
       if (spec.name.endsWith('_protocol')) parameters.properties.action.enum = ['task', 'request', 'facts', 'archive', 'archive_runs', 'prepare_context', 'cancel'];
       if (spec.name.endsWith('_connection')) parameters.properties.action.enum = ['status', 'environment'];
-      agentCtx.tools.register({ name: spec.name, description: !lean || coreBudget ? spec.description : slimDescription(spec, helpName, view.descriptionChars), parameters,
+      const description = !lean || coreBudget ? spec.description : slimDescription(spec, helpName, view.descriptionChars);
+      agentCtx.tools.register({ name: spec.name, description: spec.name.endsWith('_events')
+        ? description + ' DSH: waitMs > 0 without run and after continues the admitted live snapshot. Use after:0 for history.'
+        : description, parameters,
         output: { schema: { type: 'object' }, render: (_args, value) => {
           const query = renderQueryReceipt(spec.name, value, queryOptions);
           if (query) return query;
+          const inventory=renderInventoryReceipt(spec.name,value,queryOptions);
+          if (inventory) return inventory;
           const page=textPaging?coreClient.renderToolTextPage(value,{budgetChars:view.receiptChars,toolPrefix:runtime.toolPrefix}):null;
           return page===null?capBlocks(renderReceipt(value),view.receiptChars)
             :[{type:'text',text:page},...(value.content??[]).filter(block=>block.type!=='text')];
@@ -517,15 +581,32 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
         isConcurrencySafe: () => gameToolConcurrencySafe(spec),
         execute: async (args, exec) => {
           const before = currentGoal();
+          args = eventWindow.resolve(spec.name, args, runtime.journal.run);
+          const activityOwner = advice.capture(adviceFrame(), spec.name, args);
           let value = await chat.dispatch(spec.name, args,
             () => bridge.call(spec.name, args, nativeToolContext(exec, lifetime.signal)));
+          // A trusted host may complete a bounded, read-only projection (e.g.
+          // the menu it just opened) before assembling the next step. The
+          // observer cannot replace the tool result. Keep the same turn signal.
+          try {
+            if (onRuntime?.inspect) {
+              const signal = nativeToolContext(exec, lifetime.signal).signal;
+              await onRuntime.inspect(spec.name, args, value?.structuredContent, exec?.callId, signal, !!value?.isError);
+            }
+          }
+          catch { log.warn('Host observer skipped. The original game receipt is unchanged.'); }
+          if (partyResume && ['mymc_query','mymc_query_receipt'].includes(spec.name))
+            partyResume.seen(adviceFrame(), spec.name, value?.structuredContent);
+          if (journalResume && ['mymc_query','mymc_query_receipt'].includes(spec.name))
+            journalResume.seen(adviceFrame(), spec.name, value?.structuredContent);
+          value = await vision.admit(value);
           if (value?.structuredContent?.chatLimited) return value;
           if(textPaging)value=coreClient.referenceToolText(value,{readOnly:coreClient.readOnlyToolResult(spec,value),budgetChars:view.receiptChars,save:saveToolText});
           const readGoal=currentGoal(),readExecution=runtime.executionState?.();
           const readVerdict=readGoal?.phase==='active'?readProgress?.observe({goalId:readGoal.id,run:runtime.journal.run,
-            requestId:value.structuredContent?.control?.requestId??exec.callId,spec,args,result:value,
+            requestId:value.structuredContent?.control?.requestId??exec.callId,spec,args,result:progressReadResult(value),
             execution:readExecution,scene:runtime.currentFacts()?.decisionStability}):null;
-          const checkedPending = advice.observe(adviceFrame(), spec.name, args, value.structuredContent ?? {}, readVerdict);
+          const checkedPending = advice.observe(adviceFrame(), spec.name, args, value.structuredContent ?? {}, readVerdict, activityOwner);
           retryEvidence.observeReadProgress(readVerdict,value);
           retryEvidence.observeValidation({run:runtime.journal.run,spec,args,result:value,
             requestId:value.structuredContent?.control?.requestId??exec.callId});
@@ -635,9 +716,29 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
         log.warn('Skipping pendingGoalClose pre-step reject while goal %s remains active and armed', afterClose?.id);
       }
       await waitReady(payload.signal);
+      // Sample after the existing pacing delay. Immediately after accepting a
+      // native walk the first movement reading is usually still from the old
+      // frame. Do not spend a model turn on that transient snapshot.
+      await abortableDelay(Math.max(0, (config.minStepIntervalMs ?? 3000) - (Date.now() - lastStep)), payload.signal);
+      if (paused || shuttingDown || lifetime.signal.aborted) throw Error('Minecraft is paused');
+      if (continuation.policy.continuous && !managedGoals && !body.injected && !notice &&
+          !payload.messages?.some(m => m.role === 'user' && m.source?.kind !== 'goal')) {
+        await advice.waitForTravel({ read: () => {
+          if (pendingGoalClose || shuttingDown || paused || lifetime.signal.aborted || archived() ||
+              agent?.inbox?.nextStep?.length || agent?.inbox?.nextTurn?.length || inbox.pending.length ||
+              !continuation.owns(currentGoal())) return;
+          return adviceFrame();
+        }, delay: abortableDelay, signal: payload.signal });
+        if (paused || shuttingDown) throw Error('Minecraft is paused');
+      }
+      if ((partyResume || journalResume) && !notice && !managedGoals && !agent?.inbox?.nextStep?.length &&
+          !agent?.inbox?.nextTurn?.length && !inbox.pending.length) {
+        const partyRead = await partyResume?.prepare(adviceFrame(), payload.signal);
+        if (!partyRead) await journalResume?.prepare(adviceFrame(), payload.signal);
+        if (paused || shuttingDown || lifetime.signal.aborted) throw Error('Minecraft is paused');
+      }
       if(factContext)await factContext.prepare(payload);
       else await retireLiveFacts((payload.agent ?? handle?.agent).session, createUserMessage, ctx.sessionQuery, payload.signal);
-      await abortableDelay(Math.max(0, (config.minStepIntervalMs ?? 3000) - (Date.now() - lastStep)), payload.signal);
       if (!selfWake.admit(payload.messages, wakeFrame) || notice && !notice()) return { kind: 'reject' };
       const decision = await next();
       if (decision.kind === 'enter') {
@@ -654,6 +755,10 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
         }
         if (!selfWake.admit(payload.messages, wakeFrame) || notice && !notice()) return { kind: 'reject' };
         selfWake.maxTokens.enter(payload, wakeFrame);
+        if (activeTurn !== payload.turn) {
+          travelStart = continuation.owns(currentGoal()) && !managedGoals && !body.injected
+            ? advice.travelReading(adviceFrame(), true) : undefined;
+        }
         activeTurn = payload.turn;
         continuation.admitted(payload.turn);
         await bridge.enter(sessionId, payload.turn, payload.step); lastStep = Date.now();
@@ -672,6 +777,8 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
     }
     agentCtx.on('session/event', (session, event) => {
       if (session.id !== sessionId) return;
+      const displayed = eventWindow.observe(event, runtime.journal.run, eventCursor);
+      inbox.observe(event, runtime.journal.run, displayed);
       if (['turn/start', 'goal/change', 'tool/call', 'tool/result', 'request/error'].includes(event.type)
         || event.type === 'assistant/message' && event.data?.message?.content?.some(block => block.type === 'tool-call'))
         selfWake.maxTokens.cancel();
@@ -692,7 +799,18 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
         // Compaction could not recover: never idle in game ignoring chat. Leave cleanly.
         log.warn('Context budget exhausted after compaction; logging out');
         void shutdown('context-budget');
-      } else if (noop.end()) closeSessionGoal(`${noop.streak} consecutive rounds without a game action`);
+      } else {
+        const checkWalk = reason?.kind === 'completed' && !noop.acted && continuation.owns(currentGoal());
+        const frame = checkWalk ? adviceFrame() : undefined;
+        const nativeId = checkWalk ? advice.ownedWalk(frame) : undefined;
+        if (nativeId) {
+          noop.reset();
+          closeSessionGoal('waiting for native walk', 'pause', nativeId);
+        } else if (checkWalk && activeTurn===event.data.turn && advice.movingRound(travelStart,frame)) {
+          noop.reset();
+        } else if (noop.end()) closeSessionGoal(`${noop.streak} consecutive rounds without a game action`);
+      }
+      travelStart = undefined;
       if (pendingGoalClose) setTimeout(settleGoalClose, 0);
       void bridge.ended(sessionId, event.data.turn).catch(error => {
         selfWake.maxTokens.cancel();
@@ -745,6 +863,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
       throw retryErr;
     }
   }
+  await onRuntime?.restore?.({ctx,agent:handle.agent,continuation,sessionId});
   const archivedSession = archived();
   if (archivedSession) {
     log.warn('Resumed DSH session %s is archived; DSH ArchivedSessionGate will reject every step (prompt-rejected / turn blocked) until unarchived or reset.', sessionId);
@@ -838,7 +957,9 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
         wakeOn: goalClosedAt && Date.parse(e.ts ?? '') <= goalClosedAt ? configuredWake(wakeSets.idle,config.wake) : wakeOn }).wake);
       wakeStats.seen += events.events?.length ?? 0; wakeStats.woken += important.length;
       inbox.add(important);
-      continuation.wake(important.map(e => classifyWake(e, { selfNames: wakeNames, wakeOn }).category));
+      const categories = important.map(e => classifyWake(e, { selfNames: wakeNames, wakeOn }).category);
+      if (categories.some(category => ['mention', 'whisper'].includes(category))) advice.clearRefusals();
+      continuation.wake(categories);
       const eventWake = inbox.flush(handle.agent, currentGoal(), paused || lifetime.signal.aborted || !!shuttingDown, createUserMessage);
       await bridge.boundary;
       continuation.bindArmed(currentGoal());
@@ -852,7 +973,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
         if (resumed || eventWake) advice.takeIdleCue(adviceFrame());
         else if (!inbox.pending.length) selfWake.poll(wakeFrame(), wakeFrame);
       }
-      status({ state: handle.agent.status, goal: currentGoal(), ...(archivedSession ? { archivedSession: true } : {}), console: redactUrl(consoleServer?.url), tokens: lastTokens, triggerTokens: budget.triggerTokens, wake: wakeStats, progress: { ...progressStats, goalCalls: guard.calls, wrapUp: goalWrapUp.stats }, reflection:reflection.snapshot(), contextPresentation:factContext?.snapshot()??{mode:'legacy-snapshot-retirement'}, checkpointPresentation, events: condenser.stats, coreBudget });
+      status({ state: handle.agent.status, goal: currentGoal(), ...(archivedSession ? { archivedSession: true } : {}), console: redactUrl(consoleServer?.url), tokens: lastTokens, triggerTokens: budget.triggerTokens, wake: wakeStats, vision: { enabled: vision.enabled, reason: vision.reason }, activity: advice.stats(), autonomySdk: advice.capabilities(), journalResume: journalResume?.snapshot(), partyResume: partyResume?.stats, progress: { ...progressStats, goalCalls: guard.calls, wrapUp: goalWrapUp.stats }, reflection:reflection.snapshot(), contextPresentation:factContext?.snapshot()??{mode:'legacy-snapshot-retirement'}, checkpointPresentation, events: { ...condenser.stats, resumedWaits: eventWindow.applied, pendingWakes: inbox.pending.length, wakeDelivery: inbox.stats }, coreBudget });
     } catch (error) { if (!lifetime.signal.aborted && !shuttingDown) {
       if (!paused) lifecycle.failed('poll', error);
       status(paused ? { state: 'paused', goal: currentGoal() }

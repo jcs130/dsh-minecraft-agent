@@ -8,6 +8,7 @@ const rules = new Map([
   ['minecraft:retry-evidence', ['guidance', 'validationGuidance', 'readProgressGuidance',
     'eventWaitGuidance', 'observationGuidance', 'readbackGuidance']],
   ['minecraft:plan-review', ['guidance', 'motionReview.guidance']],
+  ['minecraft:method-progress', ['guidance']],
 ])
 const reference = '本字段沿用上文最近一次完整规则。只沿用规则，状态以本帧为准。'
 const metrics = channel('dsh.minecraft.qwen.guidance')
@@ -57,6 +58,7 @@ export function reuseMinecraftGuidance(messages) {
         // Exact round trip protects unknown SDK values and numeric precision.
         if (!record || JSON.stringify(record) !== raw) continue
         if (name === 'minecraft:plan-review' && record.protocol !== 'agent-mc-plan-review/v1') continue
+        if (name === 'minecraft:method-progress' && record.protocol !== 'dsh-mc-method-progress/v1') continue
         for (const path of fields) {
           const [first, second] = path.split('.')
           const target = second ? record[first] : record
