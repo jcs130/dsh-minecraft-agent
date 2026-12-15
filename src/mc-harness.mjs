@@ -224,14 +224,20 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
     runtime = body.create(coreClient, { ...runtimeOptions, cfg });
   } else throw Error('Unknown explicit Minecraft server pack');
   onRuntime?.(runtime);
+  let mcpRuntime=runtime, toolConfig=config.tools;
+  if(config.serverPack==='qiandengji'){
+    const {companionSurface,companionFilters}=await import('./qiandengji/companion-surface.mjs');
+    mcpRuntime=companionSurface(runtime);
+    toolConfig=companionFilters(config.tools);
+  }
   const verification = config.managedGoals ? managedVerification(coreClient, runtime) : undefined;
   const taskAgent = config.managedGoals ? createManagedGoalOptions({
     verify: verification.verify,
     llm: ctx.llm, route: agentOptions, sessionId, signal: lifetime.signal,
-    tools: selectTools(runtime.tools(), config.tools).filter(t => !t.name.endsWith('_practice')).map(tool => tool.name),
+    tools: selectTools(mcpRuntime.tools(), toolConfig).filter(t => !t.name.endsWith('_practice')).map(tool => tool.name),
   }) : undefined;
   // Newer cores advertise the compact catalogue themselves; older ones ignore the option.
-  const server = createMinecraftMcpServer(runtime, coreVersion, { turnOwnership: 'host', ...(taskAgent ? { taskAgent } : {}),
+  const server = createMinecraftMcpServer(mcpRuntime, coreVersion, { turnOwnership: 'host', ...(taskAgent ? { taskAgent } : {}),
     ...(lean ? { catalog: 'compact', compact: { descriptionChars: config.tools?.descriptionChars ?? 300, parameterChars: config.tools?.parameterChars ?? 80 } } : {}) });
   const client = new Client({ name: 'dsh-minecraft-agent', version: adapterVersion });
   const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
@@ -248,7 +254,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
   if(config.context?.factsMode==='updates'&&!appendFacts)throw Error('This core does not provide public fact-update contracts');
   let factContext;
   const prefix = await runtime.environment({ turnOwnership: 'host' }) + (onboarding ? '\n\n' + onboarding : '')
-    + '\n\n' + minecraftPlanningGuidance(selectTools(tools, config.tools))
+    + '\n\n' + minecraftPlanningGuidance(selectTools(tools, toolConfig))
     + (managedGoals ? '\n\n主人交给你一个需要独立推进的 Minecraft 目标时，用 minecraft_task 的 start 保留原意派工；受理后继续对话，等待终态通知。工具回执与已核验目标是不同证据，reported 表示模型报告、仍待核验。已知的一步行动继续直接使用现有游戏工具。' : '')
     + (appendFacts?'\n\n'+coreClient.FACT_UPDATE_GUIDANCE:'');
   const persona = readFileSync(resolve(config.personaFile), 'utf8');
@@ -356,7 +362,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
   const retryEvidence=new RetryEvidenceContext();
   const planReview=typeof coreClient.PlanReviewBook==='function'?new coreClient.PlanReviewBook():null;
   const readProgress=coreClient.ReadProgressBook?new coreClient.ReadProgressBook():null;
-  const selectedGameTools=selectTools(tools,config.tools);
+  const selectedGameTools=selectTools(tools,toolConfig);
   const textPaging=selectedGameTools.some(t=>t.name.endsWith('_read_text'))&&typeof coreClient.renderToolTextPage==='function';
   const reflectionFile=join(conversationDir,'reflection-selections.json');
   const permissionFile=join(conversationDir,'permission-recovery.json');

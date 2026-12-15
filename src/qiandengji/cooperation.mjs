@@ -1,4 +1,5 @@
-/*! https://github.com/jcs130/cortico-world-qiandengji/blob/51a930528666db88464294a269be98cc8580c85f/integrations/qiandengji/engine/cooperation.ts
+/*! https://github.com/jcs130/cortico-world-qiandengji/blob/84e1c61a5370953dd9ca43fa1d68a1c0cb47546d/integrations/qiandengji/engine/cooperation.ts
+https://github.com/jcs130/cortico-world-qiandengji/blob/84e1c61a5370953dd9ca43fa1d68a1c0cb47546d/integrations/qiandengji/engine/companion-view.ts
 MIT License
 
 Copyright (c) 2026 Phantivia
@@ -181,6 +182,16 @@ var TrialIntent = class {
     } else if (row.state === "active" && Array.isArray(row.missingConditions) && row.missingConditions.some((x) => typeof x === "string" && playerRule(x)))
       this.contract(true, at, false, row.missingConditions.some((x) => typeof x === "string" && fromFirst(x)));
   }
+  /** Only for a resolved companion addressee. A companion can participate
+   * without being a player. Do not restrict ordinary invitations to play. */
+  playerSeatIssue(text, now) {
+    if (!/入队|进队|加入.*队伍|队友|玩家/u.test(text)) return;
+    if (/帮我(?:叫|问|邀|联系)|不用(?:再)?入队|不必(?:再)?入队|无需(?:再)?入队/u.test(text)) return;
+    const orders = /(?:^|[，,！!。；;\s])(?:你|请你?|麻烦你?|快点?|赶紧|现在|先|再|可以|能不能|来|赶快){0,3}(?:入队|进队|加入(?:我的?|这个)?队伍)(?:[了吧呀啊呢嘛吗哦啦~～！!，,。？?\s]|$)/u;
+    const wantsSeat = orders.test(text) || /(?:还差|缺|需要|还要)\s*(?:一|1|两|2)\s*(?:名|位|个)?(?:在线)?(?:队友|玩家).{0,16}(?:邀请你|请你|邀你|你来|来补)/u.test(text);
+    if (!wantsSeat) return;
+    return "\u672A\u53D1\u9001\u3002\u8BE5\u4F19\u4F34\u4E0D\u662F\u73A9\u5BB6\u8D26\u53F7\uFF0C\u4E0D\u80FD\u8981\u6C42\u5165\u961F\u8865\u4F4D\u3002" + (this.ruleHint(now) ?? "\u6309\u672C\u4EBA\u59D4\u6258\u6838\u5BF9\u73A9\u5BB6\u6761\u4EF6\u3002\u53EF\u6B63\u5E38\u804A\u5929\u6216\u7EA6\u540C\u884C\uFF1B\u65E0\u4EBA\u53EF\u7EC4\u5C31\u4FDD\u7559\u76EE\u6807\uFF0C\u5148\u505A\u4E0D\u5360\u59D4\u6258\u4F4D\u7684\u4E8B\u3002");
+  }
   maidChat(text, now, companionRoute = false) {
     if (typeof text !== "string" || !/试炼|集合平台/u.test(text) || !/等你|一起(?:开场|来|打|去|过|组队)|邀请|组队通关/u.test(text)) return;
     const rule = this.ruleHint(now);
@@ -189,7 +200,7 @@ var TrialIntent = class {
       return "\u4F19\u4F34\u8DEF\u7EBF\u67E5 guild.exam.status \u6838\u5B9E\u53C2\u6218\u4E0E\u6E05\u5C42\u51ED\u8BC1\uFF0C\u5BF9\u8BDD\u672C\u8EAB\u4E0D\u7B97\u5230\u573A\u3002";
     this.state.maid = now;
     this.save();
-    return "\u5973\u4EC6\u5BF9\u8BDD\u4E0D\u8BA1\u5165\u53C2\u8D5B\u73A9\u5BB6\u6570\u3002\u9700\u8981\u4E24\u540D\u73A9\u5BB6\u65F6\uFF0C\u53E6\u7EA6\u5728\u7EBF\u961F\u53CB\u5E76\u6838\u5BF9\u540C\u961F\u540C\u5E73\u53F0\uFF1B\u7B49\u5F85\u671F\u95F4\u5148\u505A\u72EC\u7ACB\u4EFB\u52A1\u3002";
+    return "\u4F19\u4F34\u5BF9\u8BDD\u4E0D\u8BA1\u5165\u53C2\u8D5B\u73A9\u5BB6\u6570\u3002\u9700\u8981\u4E24\u540D\u73A9\u5BB6\u65F6\uFF0C\u53E6\u7EA6\u5728\u7EBF\u961F\u53CB\u5E76\u6838\u5BF9\u540C\u961F\u540C\u5E73\u53F0\uFF1B\u7B49\u5F85\u671F\u95F4\u5148\u505A\u72EC\u7ACB\u4EFB\u52A1\u3002";
   }
   need(goals, now) {
     const { accepted, observed, maid } = this.state;
@@ -207,7 +218,7 @@ var TrialIntent = class {
       slots: team.map((g) => g.slot),
       firstFloor: contract && this.state.firstFloor || team.some((g) => fromFirst(g.text)),
       expiresAt: contract ? observed + maxAge : invitation ? maid + windowMs : now + maxAge,
-      label: rule?.route === "companion" ? "\u516C\u4F1A\u8BD5\u70BC\xB7\u73A9\u5BB6\u540C\u573A\u6216\u4F19\u4F34\u5B9E\u9645\u53C2\u6218" : rule?.route === "novice" ? "\u516C\u4F1A\u8BD5\u70BC\xB7\u9700\u65B0\u4EBA\u73A9\u5BB6" : contract ? "\u516C\u4F1A\u8BD5\u70BC\u59D4\u6258\xB7\u9700\u4E24\u540D\u5728\u7EBF\u73A9\u5BB6" : team.length ? "\u7EC4\u961F\u8BD5\u70BC\xB7\u5728\u7EBF\u73A9\u5BB6" : "\u8BD5\u70BC\u9080\u7EA6\xB7\u540C\u4F34\u5C1A\u672A\u786E\u8BA4"
+      label: rule?.route === "companion" ? "\u516C\u4F1A\u8BD5\u70BC\xB7\u73A9\u5BB6\u540C\u573A\u6216\u4F19\u4F34\u5B9E\u9645\u53C2\u6218" : rule?.route === "novice" ? "\u516C\u4F1A\u8BD5\u70BC\xB7\u9700\u65B0\u4EBA\u73A9\u5BB6" : contract ? "\u516C\u4F1A\u8BD5\u70BC\u59D4\u6258\xB7\u9700\u4E24\u540D\u5728\u7EBF\u73A9\u5BB6" : team.length ? "\u7EC4\u961F\u8BD5\u70BC\xB7\u5728\u7EBF\u73A9\u5BB6" : "\u8BD5\u70BC\u9080\u7EA6\xB7\u4F19\u4F34\u5C1A\u672A\u786E\u8BA4"
     };
   }
 };
@@ -358,22 +369,22 @@ var Cooperation = class {
     }
     if (r.inParty && !seen.has(uuid(self.uuid)) || r.memberCount !== void 0 && r.memberCount !== listed.size) return;
     seen.delete(uuid(self.uuid));
-    const names = /* @__PURE__ */ new Map();
+    const names2 = /* @__PURE__ */ new Map();
     const duplicate = /* @__PURE__ */ new Set();
     const trusted = uuid(r.selfUuid) === uuid(self.uuid);
     if (trusted && r.inParty) {
       for (const m of r.roster) {
         if (!obj2(m) || !seen.has(uuid(m.uuid)) || typeof m.name !== "string" || !/^[a-z0-9_]{1,16}$/iu.test(m.name)) continue;
         const account = m.name.toLowerCase();
-        if (names.has(account)) duplicate.add(account);
-        names.set(account, uuid(m.uuid));
+        if (names2.has(account)) duplicate.add(account);
+        names2.set(account, uuid(m.uuid));
       }
-      for (const key of duplicate) names.delete(key);
+      for (const key of duplicate) names2.delete(key);
     }
     const signature = JSON.stringify([r.partyId, uuid(r.leaderUuid), ...Array.from(listed).sort()]);
-    this.roster = { scope: self.scope, at: now, others: r.inParty ? [...seen] : [], names, signature };
+    this.roster = { scope: self.scope, at: now, others: r.inParty ? [...seen] : [], names: names2, signature };
     const pending = this.waiting(self.scope, now);
-    if (pending && pending.at <= now && names.has(pending.account.toLowerCase())) this.intent.invitation = void 0;
+    if (pending && pending.at <= now && names2.has(pending.account.toLowerCase())) this.intent.invitation = void 0;
     if (!r.inParty || this.rally?.signature !== signature) this.rally = void 0;
     if (trusted && r.inParty && r.action === "gather" && obj2(r.gathering) && r.gathering.goal === "arena" && uuid(r.gathering.leaderUuid) === uuid(self.uuid) && uuid(r.leaderUuid) === uuid(self.uuid) && Number.isSafeInteger(r.notifiedMembers) && Number(r.notifiedMembers) > 0 && seen.size)
       this.rally = { scope: self.scope, signature, at: now };
@@ -424,6 +435,78 @@ var Cooperation = class {
     return this.together(scope, now, online.filter((id) => r.others.includes(uuid(id))));
   }
 };
+
+// github:integrations/qiandengji/engine/companion-view.ts
+var names = /* @__PURE__ */ new Map([
+  ["maidId", "companionId"],
+  ["maids", "companions"],
+  ["fullOriginalEntityMaid", "originalEntity"],
+  ["maidOperation", "companionOperation"],
+  ["maidOperationId", "companionOperationId"],
+  ["maidObservation", "companionObservation"],
+  ["maidObservations", "companionObservations"],
+  ["presentMaidAgents", "presentCompanions"],
+  ["maidName", "companionName"],
+  ["maidUuid", "companionUuid"]
+]);
+function companionFields(value) {
+  if (Array.isArray(value)) return value.map(companionFields);
+  if (value === null || typeof value !== "object") return value;
+  const record2 = value;
+  const out = /* @__PURE__ */ Object.create(null);
+  for (const [key, raw] of Object.entries(record2)) {
+    const visible = names.get(key) ?? key;
+    if (visible === key && Object.hasOwn(out, visible)) continue;
+    out[visible] = companionFields(raw);
+  }
+  return out;
+}
+function companionTerminology(s) {
+  return s.replaceAll("mc_maids", "mc_companions").replaceAll("maidId", "companionId").replace(/\bmaids\b/giu, "companions").replace(/\bmaid\b/giu, "companion");
+}
+function census(data) {
+  if (!Object.hasOwn(data, "presentMaidAgents")) return data;
+  const { presentMaidAgents: legacy, ...next } = data;
+  if (Object.hasOwn(next, "presentCompanions") && legacy !== next.presentCompanions) {
+    delete next.presentCompanions;
+    next.companionCountConflict = true;
+  } else next.presentCompanions = legacy;
+  return next;
+}
+function censusLine(line) {
+  if (!line.includes("presentMaidAgents")) return line;
+  const match = /^((?:\[MC (?:系统|插件)\] )?MC_(?:TRIAL|SITE_DUNGEON)_STATE )(\{[^\r\n]*\})$/u.exec(line);
+  if (!match) return line;
+  try {
+    const row = JSON.parse(match[2]);
+    const displayed = census(row);
+    return displayed === row ? line : match[1] + JSON.stringify(displayed);
+  } catch {
+    return line;
+  }
+}
+var record = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+function presentCensus(text, receipt) {
+  const reply = receipt.reply;
+  if (!["trial.status", "dungeon.status"].includes(String(receipt.query)) || receipt.phase !== "replied" || !record(reply) || !record(reply.data) || !Object.hasOwn(reply.data, "presentMaidAgents")) return;
+  const visible = { ...reply, data: census(reply.data), ...typeof reply.text === "string" && !reply.textTruncated ? { text: censusLine(reply.text) } : {} };
+  const data = { ...receipt, reply: visible };
+  const split = text.indexOf("\n");
+  if (split < 0) return { text, data };
+  try {
+    const parsed = JSON.parse(text.slice(split + 1));
+    if (parsed.requestId === receipt.requestId && parsed.query === receipt.query && record(parsed.reply) && record(parsed.reply.data)) {
+      parsed.reply.data = census(parsed.reply.data);
+      if (typeof parsed.reply.text === "string" && !parsed.reply.textTruncated) parsed.reply.text = censusLine(parsed.reply.text);
+      return { text: text.slice(0, split + 1) + JSON.stringify(parsed), data };
+    }
+  } catch {
+  }
+  return { text, data };
+}
 export {
-  Cooperation
+  Cooperation,
+  companionFields,
+  companionTerminology,
+  presentCensus
 };

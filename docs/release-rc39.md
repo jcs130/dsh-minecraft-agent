@@ -18,7 +18,9 @@
 | 正式队伍 | 千灯纪资料包下可读本人邀请和名单，缺少命令准入接口时本适配器不发组队写操作 | 仅在有正式邀请、本人状态和即时核验时呈现可选操作，凭据失效或结果未知不重发 |
 | 多身体测试 | 以已装 SDK 的公开导出为准 | 另用支持注入的 SDK 测试三种身体的同 ID 和跨世界回执，不能当成实服同场证明 |
 
-公开包锁定可下载的 SDK。现场联调分支和本机模型配置不会进入一体包。恢复、任务证据、行为选择继续由 MC 核心负责。千灯纪旧版名单读取器取自[上游实现](https://github.com/jcs130/cortico-world-qiandengji/blob/51a930528666db88464294a269be98cc8580c85f/integrations/qiandengji/engine/cooperation.ts)，在有正式 `party.status` 时使用上游查询，保留独立的本人邀请查询。
+公开包锁定可下载的 SDK。现场联调分支和本机模型配置不会进入一体包。恢复、任务证据、行为选择继续由 MC 核心负责。千灯纪旧版名单读取器取自[上游实现](https://github.com/jcs130/cortico-world-qiandengji/blob/84e1c61a5370953dd9ca43fa1d68a1c0cb47546d/integrations/qiandengji/engine/cooperation.ts)，在有正式 `party.status` 时使用上游查询，保留独立的本人邀请查询。
+
+DSH 模型看到的千灯纪工具为 `mymc_companions`，字段为 `companionId`，人数为 `presentCompanions`。旧资料包由显示层使用[同一套字段转换](https://github.com/jcs130/cortico-world-qiandengji/blob/84e1c61a5370953dd9ca43fa1d68a1c0cb47546d/integrations/qiandengji/engine/companion-view.ts)。既有操作按原请求号查询，不能换入口重发。新版资料包原生提供该工具时沿用原生声明。
 
 ## 核心更新与隔离验收
 

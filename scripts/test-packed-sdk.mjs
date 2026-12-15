@@ -39,7 +39,7 @@ try {
   copyFileSync(args.tgz, archive);
   const sha256 = await hashManagedCoreArchive(archive);
   assert.equal(sha256, args.sha256.toLowerCase(), 'SDK archive SHA-256 mismatch');
-  for (const path of ['package.json', 'package-lock.json', 'src', 'test/body-convergence.test.mjs', 'test/sdk-session.test.mjs', 'test/sdk-activity.test.mjs', 'test/continuation-gate.test.mjs', 'test/qiandengji-party.test.mjs', 'test/fixtures']) {
+  for (const path of ['package.json', 'package-lock.json', 'src', 'test/body-convergence.test.mjs', 'test/sdk-session.test.mjs', 'test/sdk-activity.test.mjs', 'test/continuation-gate.test.mjs', 'test/qiandengji-party.test.mjs', 'test/companion-surface.test.mjs', 'test/fixtures']) {
     cpSync(join(source, path), file(path), { recursive: true,
       filter: src => basename(src) !== 'node_modules' && !lstatSync(src).isSymbolicLink() });
   }
@@ -92,7 +92,7 @@ try {
   if (installed.exports?.['./autonomy']) {
     const parity = run(process.execPath, ['--test', '--test-reporter=tap',
       'test/sdk-activity.test.mjs', 'test/sdk-session.test.mjs',
-      'test/continuation-gate.test.mjs', 'test/qiandengji-party.test.mjs'], true);
+      'test/continuation-gate.test.mjs', 'test/qiandengji-party.test.mjs', 'test/companion-surface.test.mjs'], true);
     const exported = run(process.execPath, ['--input-type=module', '-e',
       "import {loadCoreAutonomy} from './src/managed-core.mjs';const s=await loadCoreAutonomy();console.log(JSON.stringify({session:!!s?.AutonomySession,refusal:!!s?.IdleReadinessWakePolicy?.prototype.noteRefusal}));"], true);
     const { session, refusal } = JSON.parse(exported);
