@@ -16,7 +16,7 @@ export function mountCompanion(ctx, { configFile, serverId, bodyId }, adapter) {
 }
 ```
 
-调用方提供已实现的 Numen 或车万女仆桥接对象，保留返回的插件句柄，启动时等待 `handle.await()`，停止时等待 `handle.dispose()`。核心负责调用 `spawn`、校验协议与身份、订阅事件和释放控制。桥接失败时没有第二次 Mineflayer 登录。各身体可用的操作取决于适配器声明和实际授权，不能从 Mineflayer 的脚本、语音或 Viewer 能力推断其他身体也支持它们。
+调用方提供已实现的 Numen 或伙伴桥接对象，保留返回的插件句柄，启动时等待 `handle.await()`，停止时等待 `handle.dispose()`。核心负责调用 `spawn`、校验协议与身份、订阅事件和释放控制。桥接失败时没有第二次 Mineflayer 登录。各身体可用的操作取决于适配器声明和实际授权，不能从 Mineflayer 的脚本、语音或 Viewer 能力推断其他身体也支持它们。
 
 私有配置文件仍需设置 `enabled: true`、`dataDir`、`personaFile`、`name`、DSH 模型路由和 Minecraft 连接资料。使用通用服务器配置 `serverPack: "none"`。JSON 不加载适配器代码。宿主提供的 `serverId` 和 `bodyId` 必须精确匹配绑定的服务器和身体。插件将数据写入 `dataDir/adapters/<SHA-256>`，以身体类型、服务器 ID 和身体 ID 区分会话、交付游标及游戏记忆。每个配置目录同时只允许一个运行实例。
 

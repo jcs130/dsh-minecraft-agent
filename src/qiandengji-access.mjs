@@ -2,6 +2,106 @@ import {readFile, lstat, open, rename, unlink} from 'node:fs/promises';
 import {isAbsolute, resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 
+/** Never reinterpret a name from an unknown server pack. World #218's
+ * party.status reads the authenticated roster, not the guild invitation. */
+export function partySelectors(definitions) {
+  if (!Array.isArray(definitions)) return;
+  const existing = definitions.filter(d => d?.id?.startsWith('party.'));
+  if (!existing.length) return {invitation:'party.invitation',roster:'party.roster'};
+  if (existing.length !== 1 || existing[0].id !== 'party.status') return;
+  try {
+    if (typeof existing[0].matchReply !== 'function' ||
+      existing[0].command([]) !== '/mycli social party status --json') return;
+    return {invitation:'party.invitation',roster:'party.status'};
+  } catch { return; }
+}
+
+/** The explicit server pack owns its existing selectors and safety policy. */
+export function needsPartyAdapter(config, definitions, injected = false) {
+  return config.serverPack === 'qiandengji' && config.autonomy?.mode === 'continuous' &&
+    config.autonomy?.partyAssist !== false && typeof config.goal === 'string' && !!config.goal.trim() &&
+    !injected && !config.managedGoals && config.minecraft?.provider !== 'java-client' &&
+    Array.isArray(definitions) && definitions.some(d => d?.id === 'trial.status') &&
+    !!partySelectors(definitions);
+}
+
+/** A single read on entering an existing continuous game. Only the installed
+ * pack understands the journal, updates RPG facts and correlates its response.
+ * No timer, chat commands, goal mutation or implicit acceptance. */
+export function createJournalResume({config, definitions, tools, injected, read, inspect, eligible, current}) {
+  if (config.serverPack !== 'qiandengji' || config.managedGoals || injected ||
+      config.autonomy?.mode !== 'continuous' || config.autonomy.readJournalOnResume === false ||
+      typeof config.goal !== 'string' || !config.goal.trim() || config.minecraft?.enabled === false || !tools?.some(t => t.name === 'mymc_query') ||
+      !Array.isArray(definitions)) return;
+  try {
+    const def = definitions.find(d => d?.id === 'journal');
+    if (typeof def?.matchReply !== 'function' || !def.command(['mine'])) return;
+  } catch { return; } // An older pack may not accept the personal filter.
+  const checked = new Set();
+  const remember = key => {
+    checked.add(key);
+    while (checked.size > 32) checked.delete(checked.values().next().value);
+  };
+  let progress;
+  const stats = { reads:0, replies:0, unresolved:0 };
+  let last;
+  const defer = reason => { last = reason; };
+  return {
+    stats,
+    snapshot() { return {...stats, ...(last ? {last} : {})}; },
+    seen(frame, name, value) {
+      const d = value?.data;
+      if (!frame?.ready || !['mymc_query','mymc_query_receipt'].includes(name) || d?.query !== 'journal'
+          || d.arguments?.[0] !== 'mine' || !['replied','sent'].includes(d.phase)) return;
+      const key = journalScope(frame);
+      if (key) { remember(key); last = 'model-read'; }
+    },
+    async prepare(frame, signal) {
+      const key = journalScope(frame);
+      if (progress || signal?.aborted || (key && checked.has(key))) return;
+      if (!key) return defer('awaiting-fresh-identity');
+      if (!eligible(frame)) return defer('host-busy');
+      last = 'checking';
+      remember(key);
+      progress = true;
+      stats.reads++;
+      try {
+        const input = { query: 'journal', arguments: ['mine'] };
+        const limit = AbortSignal.timeout(2500);
+        const guard = signal ? AbortSignal.any([signal, limit]) : limit;
+        const result = await read(input, guard);
+        if (guard.aborted || key !== journalScope(current())) {
+          last = 'late-receipt';
+          stats.unresolved++;
+          return;
+        }
+        const d = result?.data;
+        if (d?.query === 'journal' && d.arguments?.length === 1 && d.arguments[0] === 'mine'
+            && d.phase === 'replied' && d.reply?.ok === true && d.outcomeUnknown === false && !result.failed) {
+          stats.replies++;
+          last = 'verified';
+        } else { stats.unresolved++; last = 'unconfirmed'; }
+        try { inspect?.('mymc_query', input, result); } catch { /* observer is optional */ }
+      } catch {
+        // No replay after a timeout or disconnect. The published SDK keeps the
+        // original receipt; the model can inspect its own journal explicitly.
+        stats.unresolved++;
+        last = 'unconfirmed';
+      } finally { progress = false; }
+    },
+  };
+}
+export function journalScope(frame) {
+  const {facts:f,execution:e,goal:g,nowMs=Date.now()} = frame ?? {};
+  const d = f?.decisionStability;
+  if (!frame?.ready || !g?.id || g.activation !== 'armed' || g.phase !== 'active' ||
+      !e?.run || e.phase !== 'started' || !Number.isSafeInteger(e.generation) ||
+      !f?.world?.key || !Array.isArray(d?.identity) || !d.identity[0] || !d.identity[1] ||
+      !Number.isSafeInteger(d.route?.generation) || !Number.isSafeInteger(d.sampledAtMs) ||
+      d.sampledAtMs > nowMs || nowMs-d.sampledAtMs > 3500 || !(d.health > 0)) return;
+  return JSON.stringify([e.run,e.generation,d.identity,d.route.generation,f.world.key,g.id]);
+}
+
 /** Optional server-pack access; no identity, password or HTTP protocol is implemented here. */
 export async function qiandengjiAccess(config) {
   if (!config.qiandengjiAccess) return null;

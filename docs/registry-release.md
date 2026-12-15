@@ -1,5 +1,11 @@
 # Registry 分发记录
 
+## rc.39 GitHub 预发布
+
+[发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.39) · [安装及升级](../README-INSTALL.md) · [SDK 功能与打包校验](release-rc39.md)
+
+GitHub 的「包含预览版」通道提供一体包。npm 仍保留旧版。
+
 ## rc.37 GitHub 预发布
 
 [发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.37) · [一体包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.37/jcs130-dsh-minecraft-agent-0.3.0-rc.37.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.37/jcs130-dsh-minecraft-agent-0.3.0-rc.37.tgz.sha256) · [安装及升级](../README-INSTALL.md)

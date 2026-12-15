@@ -1,12 +1,12 @@
 # DSH Minecraft Agent
 
-**[0.3.0-rc.38 GitHub 预发布](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.38)** · [下载一体包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.38/jcs130-dsh-minecraft-agent-0.3.0-rc.38.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.38/jcs130-dsh-minecraft-agent-0.3.0-rc.38.tgz.sha256)
+**[0.3.0-rc.39 GitHub 预发布](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.39)** · [下载一体包](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.39/jcs130-dsh-minecraft-agent-0.3.0-rc.39.tgz) · [SHA-256](https://github.com/jcs130/dsh-minecraft-agent/releases/download/v0.3.0-rc.39/jcs130-dsh-minecraft-agent-0.3.0-rc.39.tgz.sha256)
 
-Node.js 24。直连与托管均使用 `agent-mc-world@0.5.7-rc.160-preview.353`，内含 Viewer 和 Web Console。升级前先停止游戏。rc.37 在「版本更新」中检查预发布更新，rc.34 至 rc.36 的入口在「DSH 插件」。遇到 GitHub API 限流时可以[直接安装一体包](README-INSTALL.md)。npm 仍为旧版。参见[模型与 Harness² 配置](docs/harness2.md)和[发布前验收](docs/verification-353/README.md)。
+Node.js 24。直连与托管均使用 `agent-mc-world@0.5.7-rc.160-preview.357`，内含 Viewer 和 Web Console。升级前先停止游戏。rc.37 及之后的版本在「版本更新」中检查预发布更新，rc.34 至 rc.36 的入口在「DSH 插件」。遇到 GitHub API 限流时可以[直接安装一体包](README-INSTALL.md)。npm 仍为旧版。参见[模型与 Harness² 配置](docs/harness2.md)和[核心适配和验收范围](docs/release-rc39.md)。
 
 ## 开始游戏
 
-以下默认玩法适用于 rc.38。rc.37 及更早版本升级后保留现有账号的选择。
+以下默认玩法从 rc.38 起生效。rc.37 及更早版本升级后保留现有账号的选择。
 
 1. 在 DSH 选好主模型，打开侧栏 **Minecraft → 连接与目标**，填服务器地址、登录方式和游戏账号。新账号默认选择「自主游玩」，启用完整工具、持续运行和空闲唤醒。
 2. 点 **保存并开始游戏**，等到显示 **游戏已连接**，角色会根据现有进度主动行动，无需每轮输入。只想先填资料就点 **仅保存配置**。
@@ -63,11 +63,11 @@ Node.js 24。直连与托管均使用 `agent-mc-world@0.5.7-rc.160-preview.353`�
 
 `agent-mc-world` 的唯一源码在 [minecraft-ai-friend/packages/agent-mc-world](https://github.com/jcs130/minecraft-ai-friend/tree/main/packages/agent-mc-world)。本插件直接依赖其版本化安装包；构建无需 Cortico World 源码。核心升级先用候选包通过宿主测试，再独立切换部署。
 
-普通连接使用 Mineflayer。宿主开发者可通过[身体接入与托管验收](docs/body-adapter.md)了解如何注入单个 Numen 或车万女仆适配器、提交验收条件，并按原任务 ID 查询回执。
+普通连接使用 Mineflayer。宿主开发者可通过[身体接入与托管验收](docs/body-adapter.md)了解如何注入单个 Numen 或伙伴适配器、提交验收条件，并按原任务 ID 查询回执。
 
 ## 当前版本
 
-GitHub 预发布一体包为 **0.3.0-rc.37**，核心为 **0.5.7-rc.160-preview.353**。可选千灯纪包为 **0.5.0-rc.50-preview.110**。普通服务器选择 `none`。本次未更新 npm 和市场索引。
+GitHub 预发布一体包为 **0.3.0-rc.39**，核心为 **0.5.7-rc.160-preview.357**。可选千灯纪包为 **0.5.0-rc.50-preview.110**。普通服务器选择 `none`。本次未更新 npm 和市场索引。
 
 新增可选的 [Harness² 练习接入](docs/harness2.md)，复用 DSH 内置模型路由；默认关闭。显式配置后通过 mc_practice 比较原版、候选及留出场景，结果进入核心的方法库和现有游戏记忆，不自动采用或恢复线上 Agent。
 

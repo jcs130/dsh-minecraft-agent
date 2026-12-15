@@ -1,5 +1,8 @@
 import { mkdir, copyFile } from 'node:fs/promises';
 import { build } from 'esbuild';
+await mkdir('lib/plugins/qiandengji', {recursive:true});
+for (const file of ['party.mjs','party-world.mjs','party-engine.mjs','party-context.mjs','party-selectors.mjs','invite-check.mjs','cooperation.mjs','LICENSE.cooperation'])
+  await copyFile('src/qiandengji/' + file, 'lib/plugins/qiandengji/' + file);
 await mkdir('lib/plugins/local-voice', { recursive: true });
 for (const file of ['local-http.mjs', 'pcm.mjs', 'producer.mjs'])
   await copyFile('src/local-voice/' + file, 'lib/plugins/local-voice/' + file);
