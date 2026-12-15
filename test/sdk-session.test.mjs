@@ -164,8 +164,9 @@ refusalTest('only distinct undelivered public drafts earn one fresh SDK decision
   }
 });
 
-function travelling() {
+function travelling(identity) {
   const f=series(), {frame,host}=f, now=frame.nowMs, facts=frame.facts;
+  if(identity)facts.decisionStability.identity=identity;
   const owner=host.capture(frame,'mymc_do',move);
   const id='native:11', execution={id,kind:'task',terminal:false,phase:'accepted',evidence:{localId:11}};
   frame.execution.activeCount=1;frame.execution.active=[execution];
@@ -190,11 +191,12 @@ function travelling() {
   return {...f,run};
 }
 actual('one bounded pre-step yield uses two matching SDK samples and no task progress credit',async()=>{
-  const {host,run}=travelling();
+  const {host,run,frame}=travelling();
+  frame.facts.liveQueue.running.travel.destination=[100,64,0];
   const advance=f=>f.liveQueue.running.pos.x+=2;
-  assert.equal(await run(advance),24);
+  assert.equal(await run(advance),40);
   assert.equal(host.capabilities().travelYields,1);
-  assert.equal(host.capabilities().travelMs,7200);
+  assert.equal(host.capabilities().travelMs,12000);
   assert.equal(host.stats().advanced,0);
   assert.equal(await run(advance),0);
   const stalled=travelling();
@@ -349,13 +351,14 @@ actual('low-health travel counts real SDK movement during a turn without sleepin
 
 actual('the first stationary frame waits only for its own safe transition, without credit for busy motion',async()=>{
  const f=travelling()
+ f.frame.facts.liveQueue.running.travel.destination=[100,64,0]
  f.frame.facts.performanceActivity.mode='busy'
  assert.equal(f.host.travelReading(f.frame),undefined)
  const polls=await f.run((facts,n)=>{
    if(n>=3)facts.performanceActivity.mode='travel'
    facts.liveQueue.running.pos.x+=2
  })
- assert.equal(polls,24)
+ assert.equal(polls,40)
  assert.equal(f.host.capabilities().travelStarts,1)
  assert.equal(f.host.capabilities().travelTransitions,1)
  assert.equal(f.host.capabilities().travelYields,1)
@@ -489,5 +492,159 @@ test('operator messages, stale views, pending results and ordinary busy flags ne
     {initial:f=>delete f.facts.decisionStability.food},{initial:f=>f.facts.decisionStability.route.windowOpen=true}]){
     const r=await guardedPacing(opt);
     assert.equal(r.ticks,0);assert.equal(r.stats.nativeControlWaits,0);
+  }
+});
+
+import {partyNoticeAt} from '../src/qiandengji/party-context.mjs';
+function arrivingForParty() {
+  const f=travelling(['profile','self']), {host,frame}=f;
+  const v=frame.facts.partyOpportunity={phase:'status',verifyNotice:'gather',at:1000,noticeAt:900,
+    gather:{goal:'arena',leaderName:'GuideOne',at:900,confirmed:false}};
+  const ctrl=new AbortController();
+  let polls=0;
+  const run=async(update=()=>{})=>{
+    const before=polls;
+    await host.waitForPartyWalk({read:()=>frame,signal:ctrl.signal,noticeAt:partyNoticeAt,now:()=>frame.nowMs,
+      delay:async ms=>{
+        frame.nowMs+=ms; polls++;
+        const s=frame.facts;
+        s.liveQueue.observedAt=s.decision.sampledAtMs=s.performanceActivity.observedAt=
+          s.decisionStability.sampledAtMs=v.at=frame.nowMs;
+        update(frame,polls);
+      }});
+    return polls-before;
+  };
+  return {...f,gather:v,ctrl,run};
+}
+actual('a live gather at the end of our own walk may wait for its real terminal before checking the roster',async()=>{
+  const f=arrivingForParty(),e=f.frame.execution;
+  assert.equal(f.host.ownedWalk(f.frame),undefined);
+  assert.equal(f.host.travelReading(f.frame),undefined);
+  assert.equal(await f.run((frame,n)=>{
+    if(n===4){e.active=[];e.activeCount=0;frame.facts.liveQueue.running=null;}
+  }),4);
+  assert.equal(f.host.stats().advanced,0);
+  assert.equal(f.host.capabilities().partyWalkWaits,1);
+  assert.equal(f.host.capabilities().partyWalkMs,400);
+  assert.equal(f.host.capabilities().travelYields,0);
+  assert.equal(f.gather.gather.confirmed,false);
+  const g=arrivingForParty();
+  assert.equal(await g.run(),15);
+  assert.equal(await g.run(),0);
+  assert.equal(g.frame.execution.activeCount,1);
+});
+actual('a pending gather cannot extend a permit, overlap an operator request or hide a safety change',async()=>{
+  for(const mutate of [
+    f=>f.execution.active[0].id='another',f=>f.facts.liveQueue.running.id=17,f=>f.barrier=true,f=>f.blocked=true,
+    f=>f.execution.pendingCalls++,f=>f.goal.activation='paused',f=>f.facts.socialRequest={},
+    f=>f.facts.decisionStability.route.risks.push('danger'),f=>f.facts.decisionStability.guards={nativePending:true},
+    f=>f.facts.decision.state.danger.water=true,f=>f.facts.decision.state.danger.hostileCount=1,
+    f=>f.facts.partyOpportunity.gather.confirmed=true,f=>f.facts.partyOpportunity.gather.at=1,
+    f=>f.facts.partyOpportunity.verifyNotice='invite',f=>f.facts.partyOpportunity.gather.goal='here',
+    f=>f.facts.partyOpportunity.phase='roster',f=>f.facts.partyOpportunity.gather.leaderName='',
+    f=>f.facts.partyOpportunity.noticeAt=1100,f=>f.facts.decisionStability.health=12]){
+      const x=arrivingForParty();mutate(x.frame);
+      assert.equal(await x.run(),0,mutate.toString());
+  }
+  for(const mutate of [f=>f.goal.revision++,f=>f.facts.world.key='test:changed',
+    f=>f.facts.decisionStability.health--,f=>f.facts.partyOpportunity.gather.leaderName='SomeoneElse',
+    f=>f.facts.decisionStability.route.fighting=true,f=>f.facts.decisionStability.route.generation++,
+    f=>f.facts.decisionStability.identity[0]='other',f=>f.facts.socialRequest={id:1},f=>f.ready=false]){
+      const x=arrivingForParty();
+      assert.equal(await x.run(mutate),1,mutate.toString());
+  }
+  const stop=arrivingForParty();
+  assert.equal(await stop.run(()=>stop.ctrl.abort()),1);
+});
+
+actual('a fresh receipt may precede the first queue frame without spending a model step',async()=>{
+  const f=travelling(), {frame,host}=f, q=frame.facts.liveQueue, d=frame.facts.decisionStability;
+  const run=q.running;
+  q.running=null; d.route.task=null; frame.facts.performanceActivity.mode='idle';
+  const steps=await f.run((facts,n)=>{
+    if (n===4) {
+      q.running=run; d.route.task={id:run.id}; facts.performanceActivity.mode='travel';
+    }
+    if(n>=4)run.pos.x+=2;
+    if(n===12){frame.execution.active=[];frame.execution.activeCount=0;q.running=null;d.route.task=null;}
+  });
+  assert.equal(steps,12);
+  assert.equal(host.capabilities().travelFrameWaits,1);
+  assert.equal(host.capabilities().travelYields,1);
+  assert.equal(host.stats().advanced,0);
+});
+actual('a late frame must not wait through interrupted ownership, missing proof or a safety change',async()=>{
+  for(const change of [
+    (f,s)=>s.ready=false,(f,s)=>s.injected=true,(f,s)=>s.barrier=true,(f,s)=>s.goal.revision++,
+    (f,s)=>s.execution.active[0].phase='unknown',(f,s)=>s.execution.pendingCalls++,
+    (f,s)=>s.execution.detachedCount++,(f,s)=>s.execution.active[0].id='foreign',
+    f=>f.world.key='elsewhere',f=>f.decisionStability.route.generation++,f=>f.decisionStability.health--,
+    f=>f.socialRequest={},f=>f.partyOpportunity={phase:'status'},f=>f.liveQueue.hold='hold',
+    f=>f.decisionStability.guards={nativePending:true},f=>f.decisionStability.route.risks.push('hazard'),
+    f=>f.decision.state.danger.water=true,f=>f.decision.state.danger.hostileCount++,
+    f=>f.decisionStability.route.windowOpen=true,f=>f.performanceActivity.mode='travel',
+  ]){
+    const x=travelling(), f=x.frame.facts;
+    f.liveQueue.running=null; f.decisionStability.route.task=null; f.performanceActivity.mode='idle';
+    assert.equal(await x.run((facts,n,s)=>change(facts,s)),1,String(change));
+    assert.equal(x.host.capabilities().matchedTrips,0);
+  }
+  const x=travelling(), f=x.frame.facts;
+  f.liveQueue.running=null; f.decisionStability.route.task=null; f.performanceActivity.mode='idle';
+  const count=await x.run(()=>{});
+  assert.ok(count>=1&&count<=12);
+  assert.ok(x.frame.nowMs<=2200);
+  assert.equal(await x.run(()=>{}),0);
+});
+actual('one flat two-block distance bucket on a 1 Hz SDK stream does not end a progressing trip',async()=>{
+  const x=travelling(), f=x.frame.facts;
+  let polls=0;
+  await x.host.waitForTravel({read:()=>x.frame,now:()=>x.frame.nowMs,delay:async ms=>{
+    polls++;
+    x.frame.nowMs+=ms;
+    const n=Math.floor((x.frame.nowMs-1000)/1000);
+    const at=1000+n*1000;
+    f.liveQueue.observedAt=f.performanceActivity.observedAt=f.decisionStability.sampledAtMs=f.decision.sampledAtMs=at;
+    f.liveQueue.running.pos.x=n<3?n*4:n===3?9:n*4-4;
+    if(n===10){f.liveQueue.running=null;x.frame.execution.active=[];x.frame.execution.activeCount=0;}
+  }});
+  assert.ok(polls>30&&polls<=35);
+  assert.equal(x.host.capabilities().travelYields,1);
+  assert.equal(x.host.stats().advanced,0);
+});
+
+actual('an SDK terminal subscription releases on completion and grants no progress on its own',async()=>{
+  const x=travelling(), f=x.frame.facts;
+  f.liveQueue.running.travel.destination=[6,64,0];
+  assert.equal(x.host.travelReading(x.frame,true),undefined);
+  const count=await x.run((facts,n,s)=>{
+    if(n===4){s.execution.activeCount=0;s.execution.active=[];facts.liveQueue.running=null;}
+  });
+  assert.equal(count,4);
+  assert.equal(x.host.capabilities().travelTerminalWaits,1);
+  assert.equal(x.host.capabilities().travelYields,0);
+  assert.equal(x.host.stats().advanced,0);
+  const expired=travelling();
+  expired.frame.facts.liveQueue.running.travel.destination=[6,64,0];
+  await expired.run(()=>{});
+  assert.equal(expired.frame.nowMs,3100);
+  assert.equal(await expired.run(()=>{}),0);
+});
+actual('a matching route can switch to the SDK terminal key and still stop on any interruption',async()=>{
+  for(const mutate of [
+    (f,s)=>s.ready=false,(f,s)=>s.execution.active[0].id='other',(f,s)=>s.goal.revision++,
+    f=>f.liveQueue.running.travel.destination=[83,64,0],f=>f.liveQueue.running.pos.x=1,
+    f=>f.decisionStability.route.positionEpoch++,f=>f.decisionStability.food--,
+    f=>f.socialRequest={},f=>f.partyOpportunity={phase:'status'},f=>f.decision.state.danger.hostileCount++,
+    f=>f.decisionStability.guards={pending:true},f=>f.liveQueue.hold='stop',f=>f.decision.state.danger.water=true,
+  ]){
+    const x=travelling();
+    const count=await x.run((facts,n,frame)=>{
+      if(n===1)facts.liveQueue.running.pos.x=5;
+      if(n===2)facts.liveQueue.running.pos.x=75;
+      if(n===3)mutate(facts,frame);
+    });
+    assert.equal(count,3,String(mutate));
+    assert.equal(x.host.capabilities().travelTerminalWaits,1);
   }
 });
