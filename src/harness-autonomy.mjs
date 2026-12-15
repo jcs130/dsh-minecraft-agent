@@ -1029,7 +1029,85 @@ class MaxTokenRecovery {
     this.proof = undefined;
     delete this.stats.nextAt;
   }
+  // An SDK read can extend only a live, owner-directed goal turn. The
+  // assistant proposal, DSH call, SDK result and committed DSH result must all
+  // agree. Never infer read authority from a tool name or model-generated text.
+  event(session, { type, data }) {
+    const p = this.proof;
+    if (!p) return;
+    if (session !== p.session || ['turn/start', 'goal/change', 'request/error'].includes(type)) return this.cancel();
+    if (type === 'user/message' && !(p.messageId && data.id === p.messageId && p.step === 1) &&
+        !['runtime-context', 'compact-checkpoint'].includes(data.source?.kind)) return this.cancel();
+    if (!['assistant/message', 'tool/call', 'tool/result'].includes(type)) return;
+    if (p.due || data.turn !== p.turn || data.step !== p.step || p.finished) return this.cancel();
+    if (type === 'assistant/message') {
+      const blocks = data.message?.content;
+      if (!Array.isArray(blocks) || p.pending) return this.cancel();
+      const calls = blocks.filter(b => b?.type === 'tool-call');
+      if (!calls.length) return;
+      const [call] = calls;
+      if (!p.round || calls.length !== 1 || typeof call.id !== 'string' || !call.id ||
+          typeof call.name !== 'string' || !call.name || p.seen.has(call.id)) return this.cancel();
+      p.pending = { id: call.id, name: call.name, args: call.arguments };
+      return;
+    }
+    const call = p.pending;
+    if (!call) return this.cancel();
+    if (type === 'tool/call') {
+      if (call.started || data.callId !== call.id || data.name !== call.name ||
+          typeof data.arguments !== 'string' || data.arguments !== call.args) return this.cancel();
+      call.started = true;
+      return;
+    }
+    if (!call.verified || data.message?.toolCallId !== call.id || data.message.isError !== false) return this.cancel();
+    p.seen.add(call.id);
+    p.finished = true;
+    p.pending = undefined;
+  }
+  sameReadScope(p, frame) {
+    return activityWorld(frame.facts) === p.world && frame.facts?.world?.revision === p.worldRevision &&
+      frame.goal?.roundsStarted === p.round && !this.wake.advice.idleBlocked(frame);
+  }
+  sameReadOwner(p, frame) {
+    const { execution, goal, agent } = frame;
+    return !p.signal?.aborted && p.agent === agent && p.session === agent.session &&
+      !agent.inbox?.nextStep?.length && !agent.inbox?.nextTurn?.length &&
+      this.wake.eligible(frame) && this.sameReadScope(p, frame) &&
+      goal.id === p.id && goal.revision === p.revision &&
+      execution.protocol === 'agent-mc-execution-state/v1' && execution.scope === 'runtime-receipts' &&
+      execution.run === p.run && execution.generation === p.generation && execution.revision === p.executionRevision;
+  }
+  read(exec, spec, outcome, evidence, readFrame) {
+    const p = this.proof;
+    if (!p) return;
+    const call = p.pending, control = outcome?.control;
+    if (!call?.started || call.verified || exec.agent !== p.agent || exec.signal?.aborted ||
+        exec.callId !== call.id || spec.name !== call.name || evidence?.kind !== 'readOnly' ||
+        evidence.knownIdle !== true || evidence.run !== p.run || evidence.requestId !== p.run + ':' + call.id ||
+        outcome?.protocol !== 'agent-mc/v1' || outcome.failed !== false || outcome.execution ||
+        outcome.endsTurn || outcome.data?.outcomeUnknown || outcome.data?.partialReply ||
+        [outcome.data?.status, outcome.data?.phase].some(v => ['unknown','pending','accepted','running'].includes(v)) ||
+        control?.requestId !== evidence.requestId || control.turnId !== p.session.id + ':' + p.turn ||
+        control.barrierAfter !== false || control.endTurnRequested !== false || control.turnEnded !== false ||
+        !this.sameReadOwner(p, readFrame(p.turn))) return this.cancel();
+    call.verified = true;
+    // The SDK owns comparison of the entire response, selector and scene.
+    // Finish a stale chain via DSH's ordinary boundary, never dispatch a task.
+    if (p.step > 1 && evidence.repetitive === true && evidence.newInformation === false) {
+      this.stats.readYields = (this.stats.readYields ?? 0) + 1;
+      exec.concludeTurn();
+    }
+  }
   enter({ agent, turn, step, messages, signal }, readFrame) {
+    const p = this.proof;
+    if (p && step > 1) {
+      if (p.due || !p.finished || p.step + 1 !== step || p.turn !== turn || p.agent !== agent ||
+          !signal || p.signal !== signal || messages?.length !== 0 ||
+          !this.sameReadOwner(p, readFrame(turn))) return this.cancel();
+      p.step = step;
+      p.finished = false;
+      return;
+    }
     this.cancel();
     if (!this.stats.enabled || this.stats.attempts || step !== 1 || signal?.aborted || messages?.length !== 1) return;
     const frame = readFrame(), { goal, execution } = frame, [message] = messages;
@@ -1039,6 +1117,8 @@ class MaxTokenRecovery {
     if (!(source?.kind === 'goal' && source.goalId === goal.id && source.revision === goal.revision
       && source.round === goal.roundsStarted + 1 || source?.kind === 'mc-autonomy' && message.id === this.wake.notice?.id)) return;
     this.proof = { agent, session: agent.session, turn, signal, id: goal.id, revision: goal.revision,
+      messageId: message.id, step, seen: new Set(), round: source.kind === 'goal' ? source.round : undefined,
+      world: activityWorld(frame.facts), worldRevision: frame.facts?.world?.revision,
       run: execution.run, generation: execution.generation, executionRevision: execution.revision };
   }
   activation(goal) {
@@ -1054,13 +1134,15 @@ class MaxTokenRecovery {
     const p = this.proof;
     if (event.data.reason?.kind !== 'max-tokens') { this.cancel(); return false; }
     if (!this.stats.enabled) return false;
-    if (!p || p.session !== session || p.turn !== event.data.turn || p.signal?.aborted || p.due || this.stats.attempts) {
+    if (!p || p.session !== session || p.turn !== event.data.turn || p.signal?.aborted || p.due || this.stats.attempts ||
+        p.pending || p.finished || p.seen.size !== p.step - 1) {
+      this.cancel();
       this.stats.state = this.stats.attempts ? 'exhausted' : 'ineligible';
       return false;
     }
     p.endSeq = event.seq;
     p.due = now + 30_000;
-    Object.assign(this.stats, { state: 'cooldown', turn: p.turn, nextAt: new Date(p.due).toISOString() });
+    Object.assign(this.stats, { state: 'cooldown', turn: p.turn, confirmedReads: p.seen.size, nextAt: new Date(p.due).toISOString() });
     return true;
   }
   async resume({ goals, agent, flush, ready }, readFrame) {
@@ -1072,6 +1154,7 @@ class MaxTokenRecovery {
         agent.session === p.session && Number.isSafeInteger(p.endSeq) && p.disarmSeq === p.endSeq &&
         p.session.seq === p.endSeq + 1 && agent.status === 'idle' && agent.inbox?.nextTurn?.length === 0 &&
         agent.inbox?.nextStep?.length === 0 && this.wake.eligible(frame, 'disarmed') &&
+        (!p.seen.size || this.sameReadScope(p, frame)) &&
         goal.id === p.id && goal.revision === p.revision && execution.run === p.run &&
         execution.generation === p.generation && execution.revision === p.executionRevision &&
         this.wake.continuation.now() <= p.due + 30_000;

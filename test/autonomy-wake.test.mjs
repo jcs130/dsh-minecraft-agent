@@ -461,7 +461,134 @@ test('max-tokens recovery rechecks authority and real receipts after the durabil
   }
 });
 
-test('the installed DSH driver disarms on max-tokens and is the sole producer of the next goal round', async () => {
+
+// A goal read has four independently observable stages. A synthetic DSH
+// result alone, even one with plausible JSON, cannot grant a resume.
+function readStep(f, step, adjust = () => {}, append) {
+  const { max, agent, frame, execution } = f;
+  const signal = f.controller.signal, callId = 'read-' + step, name = 'mymc_guide';
+  const requestId = execution.run + ':' + callId;
+  const proposal = { id: callId, name, type: 'tool-call', arguments: '{"topic":"world"}' };
+  const call = { turn: 1, step, name, callId, arguments: proposal.arguments };
+  const done = { turn: 1, step, message: { role: 'tool', toolCallId: callId, isError: false, content: [] } };
+  const spec = { name, annotations: { readOnlyHint: true }, tags: ['read'] };
+  const outcome = { protocol: 'agent-mc/v1', failed: false, execution: null, text: 'world guide', events: [],
+    control: { requestId, turnId: agent.session.id + ':1', barrierAfter: false, endTurnRequested: false, turnEnded: false } };
+  const exec = { agent, callId, signal, concludeTurn() { f.yields = (f.yields ?? 0) + 1; } };
+  const v = { calls: [proposal], call, done, spec, outcome, exec, args: { topic: 'world' } };
+  adjust(v);
+  const emit = append ?? ((type, data) => max.event(agent.session, { type, data }));
+  emit('assistant/message', { turn: 1, step, message: { role: 'assistant', content: v.calls } });
+  if (v.skipCall) return;
+  emit('tool/call', call);
+  if (v.skipSdk) return;
+  const book = f.book ??= new sdk.ReadProgressBook();
+  const evidence = book.observe({ goalId: frame.goal.id, run: execution.run, requestId, spec,
+    args: v.args, result: {structuredContent: outcome}, execution, scene: frame.facts?.decisionStability });
+  max.read(exec, spec, outcome, evidence, () => frame);
+  if (!v.skipResult) emit('tool/result', done);
+  return evidence;
+}
+const advanceRead = (f, step, extra = {}) => f.max.enter({ agent: f.agent, turn: 1, step,
+  signal: f.controller.signal, messages: [], ...extra }, () => f.frame);
+function readFixture() {
+  const f = tokenFixture();
+  f.execution.revision = 'a'.repeat(64);
+  f.enter();
+  f.goal.roundsStarted++;
+  return f;
+}
+
+test('an uninterrupted goal keeps its grant only across fully acknowledged SDK reads, including a context checkpoint', async () => {
+  const f = readFixture();
+  assert.equal(readStep(f, 1)?.knownIdle, true);
+  f.max.event(f.agent.session, { type: 'user/message', data: { id:'checkpoint', source: {kind:'compact-checkpoint'} } });
+  advanceRead(f, 2);
+  assert.equal(readStep(f, 2, v => { v.args = {topic:'skills'}; })?.newInformation, true);
+  advanceRead(f, 3);
+  f.max.event(f.agent.session,{type:'assistant/message',data:{turn:1,step:3,message:{content:[{type:'text',text:'truncated'}]}}});
+  assert.equal(f.end(), true);
+  assert.equal(f.max.stats.confirmedReads, 2);
+  assert.equal(await f.tick(29_999), false);
+  assert.equal(await f.tick(), true);
+  assert.deepEqual(f.calls, ['flush', 'resume', 'flush']);
+  assert.deepEqual(f.sent, []);
+});
+
+test('the SDK repeated-read signal yields a stagnant native turn but not a new page or changed observation', () => {
+  for (const change of ['same', 'new page', 'new version']) {
+    const f = readFixture();
+    for (let i=1; i<=5; i++) {
+      if (i>1) advanceRead(f,i);
+      const evidence = readStep(f, i, v => {
+        if (i===5 && change==='new page') v.args = { topic:'skills' };
+        if (i===5 && change==='new version') v.outcome.text = 'changed';
+      });
+      assert.equal(evidence.repetitive, i===5 && change==='same');
+      assert.equal(f.yields ?? 0, i===5 && change==='same' ? 1 : 0);
+    }
+    assert.equal(f.end('concluded'), false);
+    assert.equal(f.max.stats.attempts, 0);
+  }
+});
+
+test('a proposal, unmatched receipt, write, failed or pending read never carries authority to another step', async () => {
+  for(const change of [
+    v => { v.calls.push({...v.calls[0],id:'parallel'}); },
+    v => { v.calls.length=0; }, v => { v.skipCall=true; }, v => { v.skipSdk=true; }, v => { v.skipResult=true; },
+    v => { v.call.arguments='{}'; }, v => { v.call.callId='other'; }, v => { v.call.turn=99; }, v => { v.call.step=2; },
+    v => { v.exec.callId='other'; }, v => { v.exec.agent={}; },
+    v => { v.spec.name='other'; }, v => { v.spec.tags=['act']; },
+    v => { v.outcome.execution={kind:'task',phase:'accepted'}; },
+    v => { v.outcome.data={status:'pending'}; }, v => { v.outcome.data={phase:'unknown'}; },
+    v => { v.outcome.data={partialReply:true}; }, v => { v.outcome.endsTurn=true; },
+    v => { v.outcome.failed=true; }, v => { v.outcome.data={outcomeUnknown:true}; },
+    v => { v.outcome.control.requestId='wrong'; }, v => { v.outcome.control.turnId='switched:1'; },
+    v => { v.outcome.control.barrierAfter=true; }, v => { v.outcome.control.endTurnRequested=true; },
+    v => { v.done.message.toolCallId='other'; }, v => { v.done.message.isError=true; }
+  ]) {
+    const f = readFixture();
+    readStep(f,1,change);
+    advanceRead(f,2);
+    assert.equal(f.end(),false,String(change));
+    assert.equal(await f.tick(),false);
+    assert.deepEqual(f.calls,[]);
+  }
+});
+
+test('operator input, intervening work or another generation revokes a read-only turn before and after the checkpoint', async () => {
+  for (const change of [
+    f => f.max.event(f.agent.session,{type:'request/error'}),
+    f => f.max.event(f.agent.session,{type:'goal/change'}),
+    f => f.max.event(f.agent.session,{type:'user/message',data:{id:'user',source:{kind:'user'}}}),
+    f => { f.goal.roundsStarted++; }, f => { f.goal.revision++; }, f => { f.goal.activation='disarmed'; },
+    f => { f.execution.revision='b'.repeat(64); }, f => { f.execution.generation++; },
+    f => { f.execution.pendingCalls=1; }, f => { f.frame.barrier='unresolved'; },
+    f => { f.agent.inbox.nextStep.push({}); }, f => { f.frame.ready=false; }, f => { f.controller.abort(); },
+    f => { f.frame.facts={world:{key:'minecraft:the_end',revision:2}}; },
+    f => { f.frame.facts={performanceActivity:{mode:'busy',observedAt:0}}; }
+  ]) {
+    const f = readFixture();
+    readStep(f,1);
+    change(f);
+    advanceRead(f,2);
+    assert.equal(f.end(), false, String(change));
+  }
+  for (const extra of [{step:3},{turn:2},{messages:[{source:{kind:'user'}}]},{signal:new AbortController().signal}]) {
+    const f=readFixture();
+    readStep(f,1); advanceRead(f,2,extra);
+    assert.equal(f.end(),false);
+  }
+  const f=readFixture();
+  readStep(f,1); advanceRead(f,2);
+  assert.equal(f.end(),true);
+  f.ports.flush=async()=>{f.frame.facts={performanceActivity:{mode:'busy',observedAt:30_000}};};
+  assert.equal(await f.tick(),false);
+  assert.deepEqual(f.calls,[]);
+});
+
+for (const withRead of [false,true]) test('installed DSH alone resumes after max-tokens ' +
+    (withRead ? 'following one confirmed SDK read' : 'on the first step'), async () => {
   const f = tokenFixture(), root = new Context(), agents = new Map(), queued = [];
   const services = await root.plugin({ name: 'native-truncation', apply(ctx) {
     ctx.provide('agents', { get: id => agents.get(id), list: () => [...agents.values()],
@@ -470,6 +597,7 @@ test('the installed DSH driver disarms on max-tokens and is the sole producer of
     new SessionProjectionRegistry(ctx);
     ctx.on('goal/activation-changed', payload => f.max.activation(payload.goal));
     ctx.on('session/event', (session, event) => {
+      f.max.event(session,event);
       if (event.type === 'turn/end') f.max.ended(session, event);
     });
   } }).await();
@@ -488,8 +616,14 @@ test('the installed DSH driver disarms on max-tokens and is the sole producer of
     await setImmediate();
     const message = agent.inbox.nextTurn.shift();
     agent.status = 'running';
+    f.execution.revision = 'a'.repeat(64);
     f.max.enter({ agent, turn: 1, step: 1, messages: [message], signal: f.controller.signal }, () => f.frame);
     agent.session.append('user/message', message, { surfaceOp: 'append' });
+    if (withRead) {
+      f.frame.goal = root.goals.get(agent);
+      readStep(f, 1, undefined, (type, data) => agent.session.append(type, data, type === 'tool/call' ? {} : {surfaceOp:'append'}));
+      advanceRead(f,2);
+    }
     agent.session.append('turn/end', { turn: 1, reason: { kind: 'max-tokens' } });
     agent.status = 'idle';
     f.frame.goal = root.goals.get(agent);

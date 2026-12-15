@@ -632,6 +632,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
             requestId:value.structuredContent?.control?.requestId??exec.callId,spec,args,result:progressReadResult(value),
             execution:readExecution,scene:runtime.currentFacts()?.decisionStability}):null;
           const checkedPending = advice.observe(adviceFrame(), spec.name, args, value.structuredContent ?? {}, readVerdict, activityOwner);
+          selfWake.maxTokens.read(exec, spec, value.structuredContent, readVerdict, wakeFrame);
           retryEvidence.observeReadProgress(readVerdict,value);
           retryEvidence.observeValidation({run:runtime.journal.run,spec,args,result:value,
             requestId:value.structuredContent?.control?.requestId??exec.callId});
@@ -815,9 +816,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
       if (session.id !== sessionId) return;
       const displayed = eventWindow.observe(event, runtime.journal.run, eventCursor);
       inbox.observe(event, runtime.journal.run, displayed);
-      if (['turn/start', 'goal/change', 'tool/call', 'tool/result', 'request/error'].includes(event.type)
-        || event.type === 'assistant/message' && event.data?.message?.content?.some(block => block.type === 'tool-call'))
-        selfWake.maxTokens.cancel();
+      selfWake.maxTokens.event(session, event);
       if (event.type === 'goal/change' && event.data?.operation === 'complete') {
         goalWrapUp.close(activeTurn, event.data.goal);
         // Receipts queued for the finished goal must not wake the model afterwards.
