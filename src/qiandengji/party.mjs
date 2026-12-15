@@ -413,6 +413,8 @@ export class PartySession{
    if(s.gather&&!s.mismatch){
      const confirmed=!!(roster&&s.at>=g.at&&s.roster>=s.at&&s.status.leaderUuid===g.uuid&&peer===g.uuid&&from===g.name)
      base.gather={leaderName:g.name,at:g.at,confirmed,...(g.goal==='arena'?{goal:'arena'}:{})}
+     // Only finish() consumes this notice's reply. It proves no delivery or travel.
+     if(confirmed&&g.replyToken===null)base.replyAttempted=true
    }
    if(!this.pending&&!this.refreshing&&base.gather?.confirmed&&!this.replyCooling(now)&&this.replyReady(s,me,now))
      base.replyPermit=g.replyToken

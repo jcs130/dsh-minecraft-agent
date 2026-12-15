@@ -604,9 +604,12 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
         execute: async (args, exec) => {
           const before = currentGoal();
           args = eventWindow.resolve(spec.name, args, runtime.journal.run);
-          const activityOwner = advice.capture(adviceFrame(), spec.name, args);
+          const admittedFrame = adviceFrame();
+          const activityOwner = advice.capture(admittedFrame, spec.name, args);
+          const recordReply = spec.name === 'mymc_command' ? partyResume?.captureReply?.(admittedFrame,args) : undefined;
           let value = await chat.dispatch(spec.name, args,
             () => bridge.call(spec.name, args, nativeToolContext(exec, lifetime.signal)));
+          if (!value?.isError) recordReply?.(value?.structuredContent);
           // A trusted host may complete a bounded, read-only projection (e.g.
           // the menu it just opened) before assembling the next step. The
           // observer cannot replace the tool result. Keep the same turn signal.

@@ -985,3 +985,107 @@ test('a cached guild lookup cannot consume a newer arena gather or trigger anoth
    assert.deepEqual(h.calls,expected,mode)
  }
 })
+
+
+function followThrough({mode='ok',read,onCurrent,thinking=18000}={}){
+ let sample=0
+ const f=fixture(createDir(),[mate.name]),a=checkedGather(f),calls=[]
+ const d={position:[1,2,3],identity:['realm','self'],route:{generation:3,windowOpen:false,cursorOccupied:false,fighting:false},health:20,food:17}
+ const frame={ready:true,goal:{id:'stage',phase:'active',activation:'armed',revision:2},execution:{phase:'started',run:'one',generation:3},
+  facts:{world:{key:world},decisionStability:d}}
+ const update=ms=>{f.add(ms);frame.facts.partyOpportunity=f.view();frame.nowMs=d.sampledAtMs=f.add(0);return frame}
+ const bridge=partyContext({tools:['mymc_query','mymc_command','mymc_chat'].map(name=>({name})),current:()=>{onCurrent?.(++sample,frame);return frame},actionSupport:mode!=='read-only',selectors,
+   eligible:()=>true,read:async({query})=>{
+    calls.push(query)
+    if(read)return read(f)
+    f.trial(away);update(100)
+    return {data:{query,phase:'replied',requestId:'query-original',outcomeUnknown:false,reply:{ok:true}}}
+   }})
+ return {a,f,frame,calls,bridge,update,async speak(){
+   update(thinking)
+   const end=bridge.captureReply(frame,a)
+   assert(await f.port.reserveReply(a,()=>f.me,checkedRead(f)))
+   const data={channel:'party',status:'client_submitted',recipientConfirmed:false,retryable:false,localAttemptId:a.partyPermit}
+   if(mode==='unknown')data.outcomeUnknown=true
+   if(mode==='different')data.localAttemptId='other'
+   if(['busy','reused','partialReply'].includes(mode))data[mode]=true
+   f.port.finish({data})
+   update(250)
+   end?.({data,failed:mode==='failed'})
+ },step:(ok=true)=>bridge.prepare(frame,new AbortController().signal,()=>ok)}
+}
+test('a voluntary submitted reply can recover only the lost personal trial read on the next admitted step',async()=>{
+ const h=followThrough(),old=h.f.view().permit
+ await h.speak()
+ assert.equal(h.f.view().phase,'trial')
+ assert.equal(h.f.view().replyAttempted,true)
+ assert(!h.f.reserve(old,TRAVEL))
+ assert(await h.step())
+ assert(!await h.step())
+ assert.deepEqual(h.calls,['trial.status'])
+ const v=h.f.view()
+ assert.equal(v.command,TRAVEL)
+ assert.notEqual(v.permit,old)
+ assert(!h.f.reserve(v.permit,TRAVEL))
+ assert(!h.f.reserve(old,TRAVEL))
+ assert(!h.f.view().replyPermit)
+ assert.match(JSON.parse(h.bridge.text()).decision,/先.*行程/)
+ assert.equal(readdirSync(join(h.f.dir,'party-attempts')).length,1)
+})
+test('no fresh trip after a late reply and no automatic read after a changed scope or an indeterminate read',async()=>{
+ for(const mode of ['read-only','unknown','different','busy','reused','partialReply','failed','late','expired','removed','new-notice','changed-goal','new-life','injured','new-generation','reconnect','cancelled','other-step','another-read']){
+  const h=followThrough({mode});await h.speak()
+  if(mode==='removed')h.f.notice('MC_PARTY_EVENT '+JSON.stringify({event:'party_removed',schemaVersion:1}))
+  if(mode==='new-notice'){h.f.add(1);h.f.notice(gather({goal:'arena',x:110}))}
+  if(mode==='another-read')h.f.trial(away)
+  h.update(mode==='late'?10001:mode==='expired'?43000:300)
+  if(mode==='changed-goal')h.frame.goal.revision++
+  if(mode==='new-life')h.frame.facts.deathLifecycle={phase:'alive',episodeId:'changed'}
+  if(mode==='new-generation')h.frame.facts.decisionStability.route.generation++
+  if(mode==='injured')h.frame.facts.decisionStability.health=7
+  if(mode==='reconnect')h.frame.ready=false
+  if(mode==='other-step')h.bridge.reset()
+  await h.step(mode!=='cancelled')
+  assert(!h.calls.includes('trial.status'),mode)
+ }
+ const x=followThrough({read:()=>({data:{phase:'sent',outcomeUnknown:true}})})
+ await x.speak()
+ assert(await x.step())
+ await x.step()
+ assert.deepEqual(x.calls,['trial.status'])
+ assert(!x.f.view().permit)
+})
+
+
+test('the last live admission can invalidate a reply read even after prepare has sampled the same goal',async()=>{
+ for(const when of [1,2]){
+   for(const mode of ['goal','danger','roster','peer','already-moving','ineligible']){
+     const h=followThrough({onCurrent(n,frame){
+       if(n!==when)return
+       const p=frame.facts.partyOpportunity
+       if(mode==='goal')frame.goal.id='other'
+       if(mode==='danger')frame.facts.decisionStability.route.risks=['unstable-footing']
+       if(mode==='roster')p.phase='roster'
+       if(mode==='peer')p.peer='other'
+       if(mode==='already-moving')p.afterTravel=true
+       if(mode==='ineligible')p.replyAttempted=false
+     }})
+     await h.speak()
+     await h.step()
+     assert.deepEqual(h.calls,[],mode+' '+when)
+     assert(!h.bridge.pending)
+     h.update(100)
+     await h.step()
+     assert.deepEqual(h.calls,[],mode+' no deferred retry')
+   }
+ }
+})
+test('a slow reply cannot retain the original notice beyond the travel decision window',async()=>{
+ for(const pause of [4849,4850]){
+  const h=followThrough({thinking:42900})
+  await h.speak()
+  h.update(pause)
+  await h.step()
+  assert.deepEqual(h.calls,pause===4849?['trial.status']:[])
+ }
+})
