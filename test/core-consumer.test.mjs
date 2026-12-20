@@ -152,7 +152,13 @@ test('packed SDK and MCP carry current spatial read evidence into one existing t
 test('installed core matches the adapter pin and exposes the authored-method lifecycle', async () => {
   const adapter = require('@jcs130/dsh-minecraft-agent/package.json'), core = require('agent-mc-world/package.json');
   const pin=adapter.dependencies['agent-mc-world'];
-  assert.ok(pin===core.version||pin===`https://github.com/jcs130/minecraft-ai-friend/releases/download/agent-mc-world-v${core.version}/agent-mc-world-${core.version}.tgz`);
+  if(adapter.dshTestPair){
+    assert.equal(adapter.private,true);
+    assert.equal(pin,'file:core.tgz');
+    const {MANAGED_CORE_VERSION,MANAGED_CORE_SOURCE_SHA256}=await import('../src/managed-core.mjs');
+    assert.equal(core.version,MANAGED_CORE_VERSION);
+    assert.equal(MANAGED_CORE_SOURCE_SHA256,adapter.dshTestPair.core);
+  }else assert.ok(pin===core.version||pin===`https://github.com/jcs130/minecraft-ai-friend/releases/download/agent-mc-world-v${core.version}/agent-mc-world-${core.version}.tgz`);
   const { METHOD_LIBRARY_SCHEMA, MethodLibrary } = await import('agent-mc-world/client');
   assert.equal(typeof MethodLibrary, 'function');
   for (const op of ['save', 'evidence', 'review', 'adopt'])

@@ -7,7 +7,7 @@ import {cp,copyFile,lstat,mkdir,mkdtemp,readFile,readdir,rm,writeFile,constants}
 import {tmpdir} from 'node:os';
 import {basename,join,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {syncCore} from './sync-core.mjs';
+import {assertReleaseTree,syncCore} from './sync-core.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const load=async file=>JSON.parse(await readFile(file,'utf8'));
@@ -20,7 +20,7 @@ export async function emptyOutput(path){
   return target;
 }
 
-async function copySources(source,dest){
+export async function copySources(source,dest){
   // Copy just the distribution and test inputs, without npm state, profiles,
   // credentials or sibling projects. Do not follow a link outside this tree.
   const pkg=await load(join(source,'package.json'));
@@ -63,6 +63,7 @@ export async function release(args){
   if(!to||to.startsWith('-')||!cli||options.some((v,i)=>i%2===0&&!['--source','--archive'].includes(v))||
      options.includes('--apply')||Number(process.versions.node.split('.')[0])<24)
     throw Error('Use Node 24 and npm run release:verified -- <empty directory> [--source file] [--archive file]');
+  assertReleaseTree(await load(join(root,'package.json')));
   const output=await emptyOutput(to);
   const work=await mkdtemp(join(tmpdir(),'dsh-verify-')),build=join(work,'plugin'),profile=join(work,'profile');
   const env={...process.env};

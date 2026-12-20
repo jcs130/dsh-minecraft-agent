@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extract } from 'tar';
+import { assertReleaseTree } from './sync-core.mjs';
 import { CORE_URL, SERVER_PACK_URL, SERVER_PACK_VERSION, SERVER_PACK_SOURCE_SHA256, assertCoreIncludesViewer, hashManagedCoreArchive, MANAGED_CORE_SOURCE_SHA256, MANAGED_CORE_VERSION } from '../src/managed-core.mjs';
 
 const [coreArg, outputArg, defaultCoreArg] = process.argv.slice(2);
@@ -17,6 +18,7 @@ const coreArchive = resolve(coreArg);
 const defaultCoreArchive = defaultCoreArg ? resolve(defaultCoreArg) : coreArchive;
 const output = resolve(outputArg);
 const repository = fileURLToPath(new URL('../', import.meta.url));
+assertReleaseTree(JSON.parse(await readFile(join(repository, 'package.json'), 'utf8')));
 const manifestVersion = 1;
 if (await hashManagedCoreArchive(coreArchive) !== MANAGED_CORE_SOURCE_SHA256) {
   throw Error('Core archive does not match the pinned managed-core release SHA-256.');
