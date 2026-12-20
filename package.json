@@ -66,6 +66,7 @@
     "prepack": "node scripts/build-harness.mjs",
     "prepublishOnly": "node scripts/build-harness.mjs",
     "test": "node --test test/*.test.mjs",
+    "test:pair": "node scripts/test-sdk-pair.mjs",
     "dry-run": "node scripts/dry-run.mjs"
   },
   "files": [

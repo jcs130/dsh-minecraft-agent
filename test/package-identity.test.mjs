@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 
-import { MANAGED_CORE_VERSION, MANAGED_CORE_SOURCE_SHA256, CORE_URL } from '../src/managed-core.mjs';
+import { testBaseline, verifyInstalledPair } from '../scripts/test-sdk-pair.mjs';
 const require = createRequire(import.meta.url);
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -34,19 +35,26 @@ test('cordis patch rows point at the scoped module while row ids stay stable', (
   assert.match(patch, /id: mc-harness\s+name: '@jcs130\/dsh-minecraft-agent\/lib\/plugins\/mc-harness\.mjs'/);
 });
 
-test('only the two verified GitHub releases can be non-registry dependencies', () => {
-  const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
-  const sources = JSON.parse(readFileSync(new URL('../candidate-sources.json', import.meta.url), 'utf8'));
+test('only the two verified GitHub releases can be non-registry dependencies', async () => {
+  const base=testBaseline();
+  const archives=pkg.dshTestPair?await verifyInstalledPair():null;
+  const read=name=>readFileSync(join(base,name),'utf8').replaceAll('\r\n','\n');
+  const lock=JSON.parse(read('package-lock.json')),sources=JSON.parse(read('candidate-sources.json'));
+  const release=JSON.parse(read('package.json'));
+  const {MANAGED_CORE_VERSION,MANAGED_CORE_SOURCE_SHA256,CORE_URL,SERVER_PACK_URL,SERVER_PACK_VERSION,
+    SERVER_PACK_SOURCE_SHA256}=await import(pathToFileURL(join(base,'src/managed-core.mjs')));
   for (const [path, entry] of Object.entries(lock.packages)) {
     if (!entry.resolved) continue;
     if (path === 'node_modules/agent-mc-world' || path === 'node_modules/agent-mc-qiandengji') {
       const name=path.split('/')[1], asset=sources.candidates.find(c=>c.role===(name==='agent-mc-world'?'core':'server-pack'));
       assert.equal(entry.resolved,asset.url);
-      assert.equal(entry.resolved,pkg.dependencies[name]??pkg.optionalDependencies[name]);
+      assert.equal(entry.resolved,release.dependencies[name]??release.optionalDependencies[name]);
+      assert.equal(entry.resolved,lock.packages[''].dependencies[name]??lock.packages[''].optionalDependencies[name]);
       assert.equal(entry.version,asset.version);
       assert.equal(entry.integrity,asset.integrity);
       assert.match(entry.integrity,/^sha512-/);
-      assert.equal(require(name==='agent-mc-world'?'agent-mc-world/package.json':'../node_modules/agent-mc-qiandengji/package.json').version,entry.version);
+      const installed=archives?archives[name==='agent-mc-world'?'core':'pack'].metadata:entry;
+      assert.equal(require(name==='agent-mc-world'?'agent-mc-world/package.json':'../node_modules/agent-mc-qiandengji/package.json').version,installed.version);
       continue;
     }
     assert.ok(entry.resolved.startsWith('https://registry.npmjs.org/'), `${path}: ${entry.resolved}`);
@@ -56,8 +64,14 @@ test('only the two verified GitHub releases can be non-registry dependencies', (
   assert.equal(candidate.sha256,MANAGED_CORE_SOURCE_SHA256);
   assert.equal(candidate.url,CORE_URL);
   assert.equal(CORE_URL,'https://github.com/jcs130/minecraft-ai-friend/releases/download/agent-mc-world-v'+core.version+'/agent-mc-world-'+core.version+'.tgz');
-  assert.equal(readFileSync(new URL('../src/managed-core.mjs', import.meta.url),'utf8').replaceAll('\r\n','\n'),
-    readFileSync(new URL('../lib/plugins/managed-core.mjs', import.meta.url),'utf8').replaceAll('\r\n','\n'));
+  const pack=sources.candidates.find(c=>c.role==='server-pack');
+  assert.equal(pack.version,SERVER_PACK_VERSION);
+  assert.equal(pack.sha256,SERVER_PACK_SOURCE_SHA256);
+  assert.equal(pack.url,SERVER_PACK_URL);
+  assert.match(pack.url,/^https:\/\/github\.com\/jcs130\/cortico-world-qiandengji\/releases\/download\/[\w.-]+\/agent-mc-qiandengji-[\w.-]+\.tgz$/);
+  assert.ok(pack.url.endsWith('/agent-mc-qiandengji-'+pack.version+'.tgz'));
+  assert.match(pack.sha256,/^[a-f0-9]{64}$/);
+  assert.equal(read('src/managed-core.mjs'),read('lib/plugins/managed-core.mjs'));
   assert.equal(core.integrity,candidate.integrity);assert.match(candidate.commit,/^[a-f0-9]{40}$/);
   assert.match(candidate.sha256,/^[a-f0-9]{64}$/);
 });

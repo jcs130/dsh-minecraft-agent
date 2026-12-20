@@ -71,7 +71,7 @@ async function fetchBytes(url,limit) {
   }
   return Buffer.concat(chunks);
 }
-function constants(text,values){
+export function constants(text,values){
   for(const [key,v] of Object.entries(values)){
     const re=new RegExp("^export const "+key+" = '[^']+';$",'gm');
     if(text.match(re)?.length!==1)throw Error('Pin definition missing or ambiguous: '+key);
@@ -79,22 +79,22 @@ function constants(text,values){
   }
   return text;
 }
+export function assertReleaseTree(pkg){
+  if(pkg.private || Object.hasOwn(pkg,'dshTestPair'))throw Error('Private SDK test trees cannot be synchronized or released');
+}
 export function proposeRelease(source,archive,result){
+  return planRelease(source,archive,result,read);
+}
+export function planRelease(source,archive,result,read){
   const sources=JSON.parse(read('candidate-sources.json')),core=sources.candidates.find(c=>c.role==='core');
   const file=validateSource(source,core);
   if(hash(archive)!==source.sha256||result.integrity!=='sha512-'+hash(archive,'sha512','base64'))throw Error('Archive changed after verification');
   const pkg=JSON.parse(read('package.json')),lock=JSON.parse(read('package-lock.json'));
+  assertReleaseTree(pkg);
   const locked=lock.packages['node_modules/'+coreName],installed=lock.packages[''].dependencies;
   if(locked.version!==core.version||locked.resolved!==core.url||locked.integrity!==core.integrity||
      installed[coreName]!==core.url||pkg.dependencies[coreName]!==core.url)throw Error('Existing core pins are inconsistent');
-  // Do not accept a new dependency graph or install hooks on an unattended sync.
-  for(const field of ['dependencies','peerDependencies','optionalDependencies','bin','engines','os','cpu']){
-    // npm normalizes './bin/foo' to 'bin/foo' in lockfileVersion 3.
-    const sorted=o=>JSON.stringify(Object.entries(o??{}).map(([k,v])=>
-      [k,field==='bin'&&typeof v==='string'?v.replace(/^\.\//,''):v]).sort(([a],[b])=>a.localeCompare(b)));
-    if(sorted(result.metadata[field])!==sorted(locked[field]))throw Error('Review the new SDK '+field+' before refreshing the lock');
-  }
-  if(['preinstall','install','postinstall'].some(k=>result.metadata.scripts?.[k]))throw Error('New SDK install hook requires review');
+  checkGraph(result.metadata,locked);
   if(sources.viewer.sha256!==source.viewer.sourceSHA256||sources.viewer.commit!==result.viewer.viewerCommit)
     throw Error('Review the new Viewer source before synchronizing');
   installed[coreName]=pkg.dependencies[coreName]=source.assetUrl;
@@ -105,6 +105,16 @@ export function proposeRelease(source,archive,result){
     MANAGED_CORE_SOURCE_SHA256:source.sha256,CORE_URL:source.assetUrl});
   return {'package.json':json(pkg),'package-lock.json':json(lock),'candidate-sources.json':json(sources),
     'src/managed-core.mjs':next,'lib/plugins/managed-core.mjs':next};
+}
+// Do not accept a new dependency graph or install hooks on an unattended sync.
+export function checkGraph(metadata,locked){
+  for(const field of ['dependencies','peerDependencies','optionalDependencies','bin','engines','os','cpu']){
+    // npm normalizes './bin/foo' to 'bin/foo' in lockfileVersion 3.
+    const sorted=o=>JSON.stringify(Object.entries(o??{}).map(([k,v])=>
+      [k,field==='bin'&&typeof v==='string'?v.replace(/^\.\//,''):v]).sort(([a],[b])=>a.localeCompare(b)));
+    if(sorted(metadata[field])!==sorted(locked[field]))throw Error('Review the new SDK '+field+' before refreshing the lock');
+  }
+  if(['preinstall','install','postinstall'].some(k=>metadata.scripts?.[k]))throw Error('New SDK install hook requires review');
 }
 function apply(files){
   const backups=new Map(),staged=[];
@@ -120,6 +130,7 @@ function apply(files){
   }finally{for(const [,temp] of staged)if(existsSync(temp))unlinkSync(temp)}
 }
 export async function syncCore(args,{stage}={}){
+  assertReleaseTree(JSON.parse(read('package.json')));
   const options={};
   for(let i=0;i<args.length;i++){
     const name=args[i];

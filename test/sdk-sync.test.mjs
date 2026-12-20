@@ -3,9 +3,15 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { validateSource, verifyCore, proposeRelease } from '../scripts/sync-core.mjs';
+import { validateSource, verifyCore, planRelease, proposeRelease as proposeFromDisk } from '../scripts/sync-core.mjs';
+import { testBaseline } from '../scripts/test-sdk-pair.mjs';
 
 const require = createRequire(import.meta.url);
+// A development archive has no GitHub release URL. Exercise the projection
+// against the original release inputs, and refuse any sync of the test tree.
+const proposeRelease=require('../package.json').dshTestPair
+  ? (...args)=>planRelease(...args,f=>readFileSync(join(testBaseline(),f),'utf8').replaceAll('\r\n','\n'))
+  : proposeFromDisk;
 const sources = require('../candidate-sources.json');
 const current = sources.candidates.find(x => x.role === 'core');
 const viewer = sources.viewer;
@@ -39,6 +45,8 @@ test('a compatible release updates managed and normal installs, both manifests a
   const {source,result}=fixture();
   const original=readFileSync(new URL('../candidate-sources.json',import.meta.url));
   const p=proposeRelease(source,bytes,result);
+  if(require('../package.json').dshTestPair)
+    assert.throws(()=>proposeFromDisk(source,bytes,result),/Private SDK test trees/);
   const pkg=JSON.parse(p['package.json']), lock=JSON.parse(p['package-lock.json']).packages;
   const c=JSON.parse(p['candidate-sources.json']).candidates.find(x=>x.role==='core');
   assert.equal(pkg.dependencies['agent-mc-world'],source.assetUrl);
