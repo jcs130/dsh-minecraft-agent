@@ -238,6 +238,19 @@ test('a verified arena notice can run only three reads, revocation removes the c
 })
 
 import {combinePartyQueries,readPartyQuery} from '../src/qiandengji/party-selectors.mjs'
+test('party receipt scopes open only for explicit named reads, never while indexing other commands',()=>{
+ const f=fixture(), calls=[]
+ const owner={beginRead:id=>{calls.push(id);return true}}
+ const native={id:'party.status',command:args=>!args.length?'/mycli social party status --json':null,matchReply:()=>null}
+ for(const d of partyQueries(()=>f.me,owner))assert.equal(d.commandRoute,false,d.id)
+ const list=combinePartyQueries([native],()=>f.me,owner)
+ for(const d of list)assert.equal(d.commandRoute,false,d.id)
+ assert.equal(native.commandRoute,undefined)
+ assert.deepEqual(calls,[])
+ assert.equal(list.find(d=>d.id==='party.invitation').command([]),'/mycli guild party status --json')
+ assert.equal(list.find(d=>d.id==='party.status').command([]),'/mycli social party status --json')
+ assert.deepEqual(calls,['party.status','party.roster'])
+})
 test('the #218 roster parser retains its own long typed roster while the guild invitation keeps a distinct selector',async()=>{
  const f=fixture(),native=installed.find(x=>x.id==='party.status')
  const exact=native??{id:'party.status',command:(args)=>!args.length?'/mycli social party status --json':null,
