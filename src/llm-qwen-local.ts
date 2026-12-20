@@ -7,6 +7,7 @@
  * @module llm-qwen-local
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { setTimeout as delay } from 'node:timers/promises'
 import { reuseMinecraftGuidance, toolRegistryDelta } from './qwen-guidance.mjs'
 import type {
   ImageAttachmentRef,
@@ -69,6 +70,18 @@ export interface QwenLocalModel {
   maxTokens?: number
 }
 
+/** Optional sampling overrides forwarded to OpenAI-compatible local servers (e.g. Strata Qwen4). */
+export interface QwenLocalSampling {
+  temperature?: number
+  topP?: number
+  topK?: number
+  minP?: number
+  presencePenalty?: number
+  frequencyPenalty?: number
+  repetitionPenalty?: number
+  penaltyLastN?: number
+}
+
 export interface QwenLocalAdapterOptions {
   reuseMinecraftGuidance?: boolean
   baseURL: string
@@ -77,6 +90,7 @@ export interface QwenLocalAdapterOptions {
   defaultContextWindow: number
   defaultMaxTokens: number
   defaultReasoningEffort: ReasoningEffortIdType
+  sampling?: QwenLocalSampling
   readImage: (
     ref: ImageAttachmentRef,
     signal?: AbortSignal,
@@ -91,6 +105,7 @@ export interface QwenLocalPluginConfig {
   models?: QwenLocalModel[]
   defaultContextWindow?: number
   defaultMaxTokens?: number
+  sampling?: QwenLocalSampling
   debug?: boolean
 }
 
@@ -287,6 +302,42 @@ async function serializeMessages(
   return wire
 }
 
+function samplingOverrides(sampling: QwenLocalSampling | undefined): Record<string, unknown> {
+  if (!sampling) return {}
+  const out: Record<string, unknown> = {}
+  const finite = (value: unknown, min: number, max: number, name: string): number | undefined => {
+    if (value === undefined) return undefined
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+      throw new LlmError(`Invalid local Qwen sampling field ${name}`, 'INVALID_REQUEST')
+    }
+    return value
+  }
+  const intRange = (value: unknown, min: number, max: number, name: string): number | undefined => {
+    if (value === undefined) return undefined
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
+      throw new LlmError(`Invalid local Qwen sampling field ${name}`, 'INVALID_REQUEST')
+    }
+    return value
+  }
+  const temperature = finite(sampling.temperature, 0, 2, 'temperature')
+  if (temperature !== undefined) out.temperature = temperature
+  const topP = finite(sampling.topP, 0, 1, 'topP')
+  if (topP !== undefined) out.top_p = topP
+  const topK = intRange(sampling.topK, 0, 64, 'topK')
+  if (topK !== undefined) out.top_k = topK
+  const minP = finite(sampling.minP, 0, 1, 'minP')
+  if (minP !== undefined) out.min_p = minP
+  const presence = finite(sampling.presencePenalty, -2, 2, 'presencePenalty')
+  if (presence !== undefined) out.presence_penalty = presence
+  const frequency = finite(sampling.frequencyPenalty, -2, 2, 'frequencyPenalty')
+  if (frequency !== undefined) out.frequency_penalty = frequency
+  const repetition = finite(sampling.repetitionPenalty, 0.5, 2, 'repetitionPenalty')
+  if (repetition !== undefined) out.repetition_penalty = repetition
+  const penaltyLastN = intRange(sampling.penaltyLastN, 1, 4096, 'penaltyLastN')
+  if (penaltyLastN !== undefined) out.penalty_last_n = penaltyLastN
+  return out
+}
+
 /** Build the full wire request (async: image resolution may be I/O). */
 async function serializeRequest(
   options: GenerateOptions,
@@ -322,6 +373,7 @@ async function serializeRequest(
     stream: true,
     stream_options: { include_usage: true },
     reasoning_effort: reasoningEffort,
+    ...samplingOverrides(adapter.sampling),
     ...(tools !== undefined && tools.length > 0 ? { tools } : {}),
     ...(options.temperature !== undefined
       ? { temperature: options.temperature }
@@ -657,19 +709,32 @@ export class QwenLocalAdapter extends LlmAdapter {
     }
 
     let response: Response
-    try {
-      response = await fetch(`${this.config.baseURL}/chat/completions`, {
-        method: 'POST',
-        redirect: 'error',
-        headers,
-        body: payload,
-        signal: options.signal,
-      })
-    } catch {
-      if (options.signal?.aborted) {
-        throw new LlmError('request aborted by caller', 'ABORTED')
+    // A refused local connection cannot have issued a prompt or tool call.
+    // Do not retry HTTP errors, uncertain writes or an interrupted stream.
+    const local = ['127.0.0.1', '[::1]'].includes(new URL(this.config.baseURL).hostname)
+    for (let attempt = 0; ; attempt++) {
+      try {
+        response = await fetch(`${this.config.baseURL}/chat/completions`, {
+          method: 'POST',
+          redirect: 'error',
+          headers,
+          body: payload,
+          signal: options.signal,
+        })
+        break
+      } catch (error) {
+        if (options.signal?.aborted) throw new LlmError('request aborted by caller', 'ABORTED')
+        const cause = error instanceof Error ? error.cause : undefined
+        if (attempt || !local || !cause || typeof cause !== 'object' ||
+            !('code' in cause) || cause.code !== 'ECONNREFUSED') {
+          throw new LlmError('Qwen local API request failed', 'TRANSPORT')
+        }
+        try {
+          await delay(700, undefined, { signal: options.signal })
+        } catch {
+          throw new LlmError('request aborted by caller', 'ABORTED')
+        }
       }
-      throw new LlmError('Qwen local API request failed', 'TRANSPORT')
     }
 
     if (!response.ok) {
@@ -733,6 +798,7 @@ export function apply(ctx: Context, config: QwenLocalPluginConfig = {}): void {
     defaultContextWindow,
     defaultMaxTokens,
     defaultReasoningEffort: NONE_REASONING_EFFORT,
+    ...(config.sampling ? { sampling: config.sampling } : {}),
     readImage,
     debug,
   })

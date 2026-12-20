@@ -265,3 +265,19 @@ test('event clock uses the configured zone; no-notes player history merges into 
   for (const n of ['Goddess', 'ag_NEKO']) c.push([{ cursor: ++cursor, ts: 'T', type: 'mymc.memory', text: `[游戏玩家历史] 账号 ${n}；本地未找到该账号已绑定且未过期的关系笔记；这不证明初次见面。` }]);
   assert.deepEqual(c.view().map(e => e.text), ['[玩家历史] 无本地关系笔记：Goddess、ag_NEKO（不代表初次见面，可查 mymc_memory）']);
 });
+
+
+test('confirmed empty SDK reads cannot reset idle rounds or direct a continuous owner to close the goal',async()=>{
+  const {GoalProgressGuard}=await import('../src/harness-budget.mjs');
+  const read={kind:'readOnly',knownIdle:true,newInformation:false,repetitive:true,streak:3};
+  const noop=new NoopRounds(2);
+  noop.call('mc_visual',read);assert.equal(noop.end(),false);
+  noop.call('mc_view_map',read);assert.equal(noop.end(),true);
+  noop.call('mc_visual',{...read,newInformation:true});assert.equal(noop.end(),false);
+  const progress={recordObservation(){return {repetitive:true,streak:3}}};
+  const continuous=new GoalProgressGuard({progress,continuous:true});
+  const goal={phase:'active'};
+  assert.match(continuous.observe(goal,'view',undefined,read).notice,/只读查询/);
+  assert.doesNotMatch(continuous.observe(goal,'view').notice,/update_goal/);
+  assert.match(new GoalProgressGuard({progress}).observe(goal,'view').notice,/update_goal/);
+});

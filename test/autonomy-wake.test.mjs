@@ -10,10 +10,13 @@ import { SessionStore } from '@deepseek-ai/dsh-session';
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection';
 import { GoalService } from '@deepseek-ai/dsh-goal';
 import * as roundDriver from '@deepseek-ai/dsh-goal-round-driver';
+import * as systemPrompt from '@deepseek-ai/dsh-system-prompt';
+import ToolRuntime from '@deepseek-ai/dsh-tools';
 import * as sdk from 'agent-mc-world/client';
 import { AutonomousContinuation, AutonomousWake, CoreGoalAdvice, readAutonomyState } from '../src/harness-autonomy.mjs';
 import { activateConfiguredGoal, stageFollowup, settleHostGoal } from '../src/harness-goal.mjs';
 import { configuredBody } from '../src/harness-composition.mjs';
+import { executeNativeToolCall } from '../src/harness-bridge.mjs';
 import { createManagedGoalDelivery } from '../src/harness-managed-goals.mjs';
 
 const owner = 'owner';
@@ -491,8 +494,9 @@ function readStep(f, step, adjust = () => {}, append) {
 }
 const advanceRead = (f, step, extra = {}) => f.max.enter({ agent: f.agent, turn: 1, step,
   signal: f.controller.signal, messages: [], ...extra }, () => f.frame);
-function readFixture() {
-  const f = tokenFixture();
+function readFixture(options) {
+  const f = tokenFixture(options);
+  if (options?.recoverModelTransport) f.frame.facts={world:{key:'test:field',revision:1}};
   f.execution.revision = 'a'.repeat(64);
   f.enter();
   f.goal.roundsStarted++;
@@ -634,4 +638,416 @@ for (const withRead of [false,true]) test('installed DSH alone resumes after max
     assert.deepEqual(queued.map(m => [m.source.goalId, m.source.round]), [[created.id, 1], [created.id, 2]]);
     assert.deepEqual(f.sent, []);
   } finally { await driver.dispose(); await goals.dispose(); await services.dispose(); }
+});
+
+function deniedStep(f, step, { name = 'mymc_command', args = '{"action":"run","command":"/mycli guild accept x"}',
+    preDecision = { kind: 'allow' }, dispatch = false, result, adjust = () => {}, append } = {}) {
+  const { max, agent } = f;
+  const callId = 'denied-' + step;
+  const proposal = { id: callId, name, type: 'tool-call', arguments: args };
+  const call = { turn: 1, step, name, callId, arguments: proposal.arguments };
+  const denial = result ?? {
+    content: [{ type: 'text', text: 'Error: 未接单。可接列表中的查看权限不能代替本人接单许可。' }],
+    isError: true, error: { message: '未接单。可接列表中的查看权限不能代替本人接单许可。' },
+  };
+  const done = { turn: 1, step, message: { role: 'tool', toolCallId: callId, isError: true, content: denial.content } };
+  const exec = { agent, callId, name, signal: f.controller.signal };
+  const v = { preDecision, dispatch, denial, done, exec, skipPre: false };
+  adjust(v);
+  const emit = append ?? ((type, data) => max.event(agent.session, { type, data }));
+  emit('assistant/message', { turn: 1, step, message: { role: 'assistant', content: [proposal] } });
+  emit('tool/call', call);
+  if (!v.skipPre) {
+    max.notePreExecute(v.exec);
+    if (v.preDecision !== undefined) max.notePreExecuteDecision(v.exec, v.preDecision);
+  }
+  if (v.dispatch) max.noteDispatched(v.exec);
+  max.denied(v.exec, v.denial, () => f.frame);
+  emit('tool/result', v.done);
+}
+
+test('journal reads -> local guard denial -> options -> compaction -> max-tokens resumes once without replaying', async () => {
+  const f = readFixture();
+  const qSpec = (name, args) => v => {
+    v.calls[0].name = name; v.call.name = name; v.spec.name = name; v.args = args;
+    v.calls[0].arguments = JSON.stringify(args); v.call.arguments = v.calls[0].arguments;
+  };
+  assert.equal(readStep(f, 1, qSpec('mymc_query', { query: 'journal', arguments: ['mine'] }))?.knownIdle, true);
+  advanceRead(f, 2);
+  assert.equal(readStep(f, 2, qSpec('mymc_query', { query: 'journal', arguments: ['available'] }))?.knownIdle, true);
+  advanceRead(f, 3);
+  assert.equal(readStep(f, 3, qSpec('mymc_query', { query: 'journal', arguments: ['ready'] }))?.knownIdle, true);
+  advanceRead(f, 4);
+  deniedStep(f, 4);
+  assert.equal(f.advice.stats().admitted, 0, 'local guard denial must never count as an admitted server action');
+  advanceRead(f, 5);
+  assert.equal(readStep(f, 5, qSpec('mymc_options', {}))?.knownIdle, true);
+  f.max.event(f.agent.session, { type: 'user/message', data: { id: 'cp', source: { kind: 'compact-checkpoint' } } });
+  advanceRead(f, 6);
+  f.max.event(f.agent.session, { type: 'assistant/message', data: { turn: 1, step: 6, message: { content: [{ type: 'text', text: 'repeated...' }] } } });
+  assert.equal(f.end(), true);
+  assert.equal(f.max.stats.confirmedReads, 4);
+  assert.equal(f.max.stats.confirmedDenials, 1);
+  assert.equal(await f.tick(29_999), false);
+  assert.equal(await f.tick(), true);
+  assert.deepEqual(f.calls, ['flush', 'resume', 'flush']);
+  assert.deepEqual(f.sent, []);
+  assert.equal(f.max.stats.state, 'resumed');
+  assert.equal(f.advice.stats().admitted, 0);
+
+  // Manual pause still wins even with a proven pre-dispatch denial.
+  const paused = readFixture();
+  deniedStep(paused, 1);
+  advanceRead(paused, 2);
+  assert.equal(paused.end(), true);
+  paused.ports.flush = async () => { paused.goal.phase = 'paused'; };
+  assert.equal(await paused.tick(), false);
+  assert.deepEqual(paused.calls, []);
+});
+
+test('pre-execute deny without dispatch is eligible, while dispatched errors, aborts and ambiguous results fail closed', async () => {
+  const allowedDeny = readFixture();
+  deniedStep(allowedDeny, 1, { preDecision: { kind: 'deny', info: { code: 'MC_TOOL_NOT_OFFERED' }, reason: 'omitted' } });
+  advanceRead(allowedDeny, 2);
+  assert.equal(allowedDeny.end(), true);
+  assert.equal(allowedDeny.max.stats.confirmedReads, 0);
+  assert.equal(allowedDeny.max.stats.confirmedDenials, 1);
+  assert.equal(await allowedDeny.tick(), true);
+
+  for (const adjust of [
+    v => { v.dispatch = true; },
+    v => { v.skipPre = true; },
+    v => { v.preDecision = undefined; },
+    v => { v.preDecision = { kind: 'cancel' }; },
+    v => { v.preDecision = { kind: 'ask', reason: 'needs user' }; },
+    v => { v.denial = { ...v.denial, structuredContent: { data: { status: 'unknown' } } }; },
+    v => { v.denial = { ...v.denial, value: { ok: false } }; },
+    v => { v.denial = { ...v.denial, isError: false }; },
+    v => { v.denial = { ...v.denial, error: { message: '' } }; },
+    v => { v.denial = { ...v.denial, error: { message: 'aborted', info: { code: 'ABORTED' } } }; },
+    v => { v.done.message.isError = false; },
+    v => { v.exec = { ...v.exec, callId: 'wrong' }; },
+    v => { v.exec = { ...v.exec, name: 'other' }; },
+    v => { v.exec = { ...v.exec, agent: {} }; },
+    v => { v.exec = { ...v.exec, signal: AbortSignal.abort() }; },
+  ]) {
+    const f = readFixture();
+    deniedStep(f, 1, { adjust });
+    advanceRead(f, 2);
+    assert.equal(f.end(), false, String(adjust));
+    assert.equal(await f.tick(), false);
+    assert.deepEqual(f.calls, []);
+  }
+
+  for (const mutate of [
+    f => { f.frame.facts = { performanceActivity: { mode: 'busy', observedAt: 0 } }; },
+    f => { f.execution.revision = 'b'.repeat(64); },
+    f => { f.goal.phase = 'paused'; },
+    f => { f.frame.facts = { world: { key: 'minecraft:the_nether', revision: 2 } }; },
+  ]) {
+    const f = readFixture();
+    const adjust = () => mutate(f);
+    deniedStep(f, 1, { adjust });
+    advanceRead(f, 2);
+    assert.equal(f.end(), false, String(mutate));
+  }
+});
+
+test('max-tokens recovery resets only after sustained healthy turns, backs off, and caps hourly storms', async () => {
+  const f = tokenFixture();
+  const cycle = async (expectedDelay, turn) => {
+    const start = f.frame.nowMs;
+    f.max.enter({ agent: f.agent, turn, step: 1, signal: f.controller.signal,
+      messages: [{ source: { kind: 'goal', goalId: f.goal.id, revision: f.goal.revision, round: f.goal.roundsStarted + 1 } }] }, () => f.frame);
+    const event = { seq: 20 + turn * 10, type: 'turn/end', data: { turn, reason: { kind: 'max-tokens' } } };
+    f.agent.session.seq = event.seq + 1;
+    f.agent.session.eventAt = seq => seq === event.seq ? event : undefined;
+    f.goal.activation = 'disarmed';
+    f.max.activation(f.goal);
+    assert.equal(f.max.ended(f.agent.session, event, start), true);
+    assert.equal(await f.tick(start + expectedDelay - 1), false);
+    assert.equal(await f.tick(start + expectedDelay), true);
+  };
+  const healthy = (count, advanceMs, baseTurn) => {
+    for (let i = 0; i < count; i++) {
+      f.frame.nowMs += i === count - 1 ? advanceMs : 0;
+      f.max.ended(f.agent.session, { seq: 100 + baseTurn + i, type: 'turn/end', data: { turn: baseTurn + i, reason: { kind: 'completed' } } }, f.frame.nowMs);
+    }
+  };
+
+  await cycle(30_000, 1);
+  assert.equal(f.max.stats.totalResumes, 1);
+  // Fewer than 3 healthy turns or less than 10 minutes cannot re-arm recovery.
+  healthy(2, 11 * 60_000, 2);
+  assert.equal(f.max.stats.attempts, 1);
+  f.max.ended(f.agent.session, { seq: 120, type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } }, f.frame.nowMs);
+  assert.equal(f.max.stats.attempts, 0);
+  assert.equal(f.max.stats.state, 'idle');
+
+  await cycle(60_000, 5);
+  assert.equal(f.max.stats.totalResumes, 2);
+  healthy(3, 11 * 60_000, 6);
+  assert.equal(f.max.stats.attempts, 0);
+
+  await cycle(120_000, 9);
+  assert.equal(f.max.stats.totalResumes, 3);
+  // Within the same rolling hour, 3 resumes hit the hourly cap even after healthy turns.
+  healthy(3, 11 * 60_000, 10);
+  assert.equal(f.max.stats.attempts, 1);
+  // Once the earliest resume ages past 1 hour, a healthy turn restores recovery.
+  healthy(1, 30 * 60_000, 13);
+  assert.equal(f.max.stats.attempts, 0);
+  assert.equal(f.max.stats.state, 'idle');
+
+  // Failed resume must never auto-reset.
+  const failed = tokenFixture();
+  assert.equal(failed.end(), true);
+  failed.ports.goals.resume = () => { throw Error('disk full'); };
+  await assert.rejects(() => failed.tick(), /disk full/);
+  assert.equal(failed.max.stats.state, 'failed');
+  failed.frame.nowMs += 2 * 60 * 60_000;
+  for (let i = 0; i < 5; i++) {
+    failed.max.ended(failed.agent.session, { seq: 50 + i, type: 'turn/end', data: { turn: 10 + i, reason: { kind: 'completed' } } }, failed.frame.nowMs);
+  }
+  assert.equal(failed.max.stats.state, 'failed');
+  assert.equal(failed.max.stats.attempts, 1);
+});
+
+test('real dsh-tools guard denial preserves max-tokens recovery and resumes round 2 without replay', async () => {
+  const f = tokenFixture(), root = new Context(), agents = new Map(), queued = [];
+  let commandDispatches = 0;
+  const services = await root.plugin({ name: 'real-guard-truncation', apply(ctx) {
+    ctx.provide('agents', { get: id => agents.get(id), list: () => [...agents.values()],
+      withoutInitiator: callback => callback(), currentInitiator: () => undefined });
+    new SessionStore(ctx);
+    new SessionProjectionRegistry(ctx);
+    ctx.on('goal/activation-changed', payload => f.max.activation(payload.goal));
+    ctx.on('session/event', (session, event) => {
+      f.max.event(session, event);
+      if (event.type === 'turn/end') f.max.ended(session, event);
+    });
+  } }).await();
+  const prompts = await root.plugin(systemPrompt.default ?? systemPrompt).await();
+  const tools = await root.plugin(ToolRuntime).await();
+  const goals = await root.plugin(GoalService).await();
+  const driver = await root.plugin(roundDriver).await();
+  try {
+    root.on('tools/pre-execute', async (exec, next) => {
+      if (exec.agent?.id === owner) f.max.notePreExecute(exec);
+      const decision = await next();
+      if (exec.agent?.id === owner) f.max.notePreExecuteDecision(exec, decision);
+      return decision;
+    });
+    root.on('tools/execute', (exec, next) => {
+      if (exec.agent?.id === owner) f.max.noteDispatched(exec);
+      return next();
+    });
+    root.on('tools/post-execute', (exec, result, next) => {
+      if (exec.agent?.id === owner) f.max.denied(exec, result, () => f.frame);
+      return next();
+    });
+    root.tools.guard(exec => exec.name === 'mymc_command' ? '未接单。' : undefined);
+    root.tools.register({
+      name: 'mymc_command',
+      description: 'command fixture',
+      parameters: { type: 'object', properties: { action: { type: 'string' }, command: { type: 'string' } }, required: ['action', 'command'] },
+      output: { schema: { type: 'object' }, render: (_a, v) => [{ type: 'text', text: JSON.stringify(v) }] },
+      isConcurrencySafe: () => false,
+      execute: async () => { commandDispatches++; return { ok: true }; },
+    });
+    const agent = f.agent;
+    agent.session = root.sessions.create(owner);
+    agent.followup = message => { queued.push(message); agent.inbox.nextTurn.push(message); };
+    agents.set(agent.id, agent);
+    const ports = { ...f.ports, goals: root.goals, flush: () => root.sessions.flush(agent.session) };
+    const created = await activateConfiguredGoal(f.config, ports);
+    f.frame.goal = created;
+    f.continuation.bind(created);
+    f.wake.bind(created);
+    await setImmediate();
+    const message = agent.inbox.nextTurn.shift();
+    agent.status = 'running';
+    f.execution.revision = 'a'.repeat(64);
+    f.max.enter({ agent, turn: 1, step: 1, messages: [message], signal: f.controller.signal }, () => f.frame);
+    agent.session.append('user/message', message, { surfaceOp: 'append' });
+    f.frame.goal = root.goals.get(agent);
+    readStep(f, 1, v => {
+      v.calls[0].name = 'mymc_query'; v.call.name = 'mymc_query'; v.spec.name = 'mymc_query';
+      v.args = { query: 'journal', arguments: ['mine'] };
+      v.calls[0].arguments = JSON.stringify(v.args); v.call.arguments = v.calls[0].arguments;
+    }, (type, data) => agent.session.append(type, data, type === 'tool/call' ? {} : { surfaceOp: 'append' }));
+    advanceRead(f, 2);
+    const argsJson = '{"action":"run","command":"/mycli guild accept x"}';
+    agent.session.append('assistant/message', { turn: 1, step: 2, message: { role: 'assistant', content: [{ id: 'cmd-2', name: 'mymc_command', type: 'tool-call', arguments: argsJson }] } }, { surfaceOp: 'append' });
+    agent.session.append('tool/call', { turn: 1, step: 2, name: 'mymc_command', callId: 'cmd-2', arguments: argsJson }, {});
+    const result = await executeNativeToolCall(root.tools, {
+      agent, signal: f.controller.signal, callId: 'cmd-2', name: 'mymc_command',
+      arguments: { action: 'run', command: '/mycli guild accept x' },
+    });
+    assert.equal(commandDispatches, 0);
+    assert.equal(result.isError, true);
+    agent.session.append('tool/result', { turn: 1, step: 2, message: { role: 'tool', toolCallId: 'cmd-2', isError: true, content: result.content } }, { surfaceOp: 'append' });
+    advanceRead(f, 3);
+    readStep(f, 3, v => {
+      v.calls[0].name = 'mymc_options'; v.call.name = 'mymc_options'; v.spec.name = 'mymc_options'; v.args = {};
+      v.calls[0].arguments = '{}'; v.call.arguments = '{}';
+    }, (type, data) => agent.session.append(type, data, type === 'tool/call' ? {} : { surfaceOp: 'append' }));
+    advanceRead(f, 4);
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'max-tokens' } });
+    agent.status = 'idle';
+    f.frame.goal = root.goals.get(agent);
+    assert.equal(f.frame.goal.activation, 'disarmed');
+    assert.equal(f.max.stats.confirmedReads, 2);
+    assert.equal(f.max.stats.confirmedDenials, 1);
+    f.frame.nowMs = 30_000;
+    assert.equal(await f.continuation.tick(ports), true);
+    await setImmediate();
+    assert.deepEqual(queued.map(m => [m.source.goalId, m.source.round]), [[created.id, 1], [created.id, 2]]);
+    assert.equal(commandDispatches, 0);
+    assert.deepEqual(f.sent, []);
+  } finally { await driver.dispose(); await goals.dispose(); await tools.dispose(); await prompts.dispose(); await services.dispose(); }
+});
+
+function memoryStep(f, step, args, { name = 'mymc_memory', outcomeAdjust = () => {}, specName } = {}) {
+  const { max, agent, execution } = f;
+  const callId = 'mem-' + step;
+  const rawArgs = JSON.stringify(args);
+  const proposal = { id: callId, name, type: 'tool-call', arguments: rawArgs };
+  const call = { turn: 1, step, name, callId, arguments: rawArgs };
+  const outcome = {
+    protocol: 'agent-mc/v1', failed: false, endsTurn: false, execution: null, events: [], blobs: [],
+    meta: { gameMemory: { persistent: true, total: 16, entries: [] } },
+    control: { protocol: 'agent-mc/v1', requestId: execution.run + ':' + callId, turnId: agent.session.id + ':1', barrierAfter: false, endTurnRequested: false, turnEnded: false },
+  };
+  outcomeAdjust(outcome);
+  max.event(agent.session, { type: 'assistant/message', data: { turn: 1, step, message: { role: 'assistant', content: [proposal] } } });
+  max.event(agent.session, { type: 'tool/call', data: call });
+  max.read({ agent, callId, name, signal: f.controller.signal, concludeTurn() { throw Error('unexpected yield'); } },
+    { name: specName ?? name }, outcome, null, () => f.frame);
+  max.event(agent.session, { type: 'tool/result', data: { turn: 1, step, message: { role: 'tool', toolCallId: callId, isError: false, content: [{ type: 'text', text: '{}' }] } } });
+}
+
+test('turn 2402 replay: journal -> mymc_memory(search) -> compaction -> journal -> mymc_memory(search) -> max-tokens resumes with hint', async () => {
+  const f = readFixture();
+  const qSpec = (name, args) => v => {
+    v.calls[0].name = name; v.call.name = name; v.spec.name = name; v.args = args;
+    v.calls[0].arguments = JSON.stringify(args); v.call.arguments = v.calls[0].arguments;
+  };
+  assert.equal(readStep(f, 1, qSpec('mymc_query', { query: 'journal', arguments: ['mine'] }))?.knownIdle, true);
+  advanceRead(f, 2);
+  memoryStep(f, 2, { action: 'search', query: 'cartographer', limit: 3 });
+  f.max.event(f.agent.session, { type: 'compaction/start', data: { compactionId: 'c1', turn: 1 } });
+  f.max.event(f.agent.session, { type: 'compaction/summary', data: { compactionId: 'c1', summary: [] } });
+  f.max.event(f.agent.session, { type: 'user/message', data: { id: 'cp', source: { kind: 'compact-checkpoint' } } });
+  f.max.event(f.agent.session, { type: 'compaction/end', data: { compactionId: 'c1', turn: 1 } });
+  f.max.event(f.agent.session, { type: 'request/header', data: { header: {} } });
+  advanceRead(f, 3);
+  assert.equal(readStep(f, 3, qSpec('mymc_query', { query: 'journal', arguments: ['story', '2'] }))?.knownIdle, true);
+  advanceRead(f, 4);
+  assert.equal(readStep(f, 4, qSpec('mymc_query', { query: 'journal', arguments: ['available'] }))?.knownIdle, true);
+  advanceRead(f, 5);
+  memoryStep(f, 5, { action: 'search', query: 'woodland mansion', limit: 5 });
+  advanceRead(f, 6);
+  f.max.event(f.agent.session, { type: 'assistant/message', data: { turn: 1, step: 6, message: { content: [{ type: 'text', text: 'repeat loop...' }] } } });
+  assert.equal(f.end(), true);
+  assert.equal(f.max.stats.confirmedReads, 5);
+  assert.equal(f.max.stats.confirmedDenials, 0);
+  assert.equal(await f.tick(), true);
+  assert.match(f.max.recoveryHint(f.goal), /重复循环/);
+  assert.equal(f.max.recoveryHint({ id: 'other' }), undefined);
+  f.max.ended(f.agent.session, { seq: 999, type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } });
+  assert.equal(f.max.recoveryHint(f.goal), undefined);
+});
+
+test('mymc_memory read-only recovery rejects writes, missing gameMemory, errors, execution receipts and wrong requestId', () => {
+  for (const args of [
+    { action: 'remember', kind: 'note', summary: 'x', content: 'y', source: { kind: 'agent_note' } },
+    { action: 'capture' },
+    { action: 'revise', id: '1' },
+    { action: 'archive', id: '1' },
+    { action: 'delete' },
+  ]) {
+    const f = readFixture();
+    memoryStep(f, 1, args);
+    advanceRead(f, 2);
+    assert.equal(f.end(), false, JSON.stringify(args));
+  }
+  for (const outcomeAdjust of [
+    o => { delete o.meta.gameMemory; },
+    o => { o.failed = true; },
+    o => { o.execution = { kind: 'task', id: 't1' }; },
+    o => { o.control.requestId = 'wrong:mem-1'; },
+    o => { o.data = { outcomeUnknown: true }; },
+    o => { o.endsTurn = true; },
+  ]) {
+    const f = readFixture();
+    memoryStep(f, 1, { action: 'search', query: 'x' }, { outcomeAdjust });
+    advanceRead(f, 2);
+    assert.equal(f.end(), false, String(outcomeAdjust));
+  }
+  for (const okArgs of [{ action: 'help' }, { action: 'get', id: '1' }, {}]) {
+    const f = readFixture();
+    memoryStep(f, 1, okArgs);
+    advanceRead(f, 2);
+    assert.equal(f.end(), true, JSON.stringify(okArgs));
+  }
+});
+
+
+// Mirrors the persisted failure shape after two journal pages in one round.
+// A provider error with any partial output must not authorize a new round.
+function transportStop(f, { code='TRANSPORT', terminal=code, extra=[], turn=1, step=3, disarm=true }={}) {
+  const {max,agent,goal}=f;
+  const failure={code};
+  max.event(agent.session,{type:'assistant/attempt',data:{turn,step,stream:[
+    ...extra, {type:'chunk',chunk:{type:'finish',reason:{kind:'error',failure}}}
+  ]}});
+  const event={seq:21,type:'turn/end',data:{turn:1,reason:{kind:'error',error:{code:terminal}}}};
+  agent.session.seq=22;
+  agent.session.eventAt=seq=>seq===21?event:undefined;
+  goal.activation='disarmed';
+  if(disarm) max.activation(goal);
+  return max.ended(agent.session,event);
+}
+function twoPages(enabled=true){
+  const f=readFixture({recoverModelTransport:enabled});
+  for(const step of [1,2]){
+    readStep(f,step,v=>{
+      v.spec.name=v.call.name=v.calls[0].name='mymc_query';
+      v.args={query:'journal',arguments:step===1?['mine']:['mine','2']};
+      v.calls[0].arguments=v.call.arguments=JSON.stringify(v.args);
+      v.outcome.text='journal page '+step;
+    });
+    advanceRead(f,step+1);
+  }
+  return f;
+}
+test('an empty provider transport failure after two acknowledged pages resumes the same continuous goal once', async()=>{
+  const f=twoPages();
+  assert.equal(transportStop(f),true);
+  assert.equal(f.max.stats.confirmedReads,2);
+  assert.equal(f.max.stats.reason,'transport');
+  assert.equal(await f.tick(29999),false);
+  assert.equal(await f.tick(),true);
+  assert.equal(await f.tick(31000),false);
+  assert.deepEqual(f.calls,['flush','resume','flush']);
+  assert.deepEqual(f.sent,[]);
+  assert.match(f.max.recoveryHint(f.goal),/连接/);
+});
+test('transport recovery fails closed for partial output, stale ownership, ambiguous execution and human intervention', async()=>{
+  assert.equal(transportStop(twoPages(false)),false);
+  for(const options of [{code:'ABORTED'},{code:'STREAM_CLOSED'},{terminal:'CONTEXT_WINDOW'},
+    {extra:[{type:'chunk',chunk:{type:'text',text:'partial'}}]},{turn:2},{step:2},{disarm:false}]){
+    const f=twoPages(); transportStop(f,options); assert.equal(await f.tick(),false);
+    assert.deepEqual(f.calls,[]);
+  }
+  for(const change of [f=>f.controller.abort(),f=>f.frame.ready=false,f=>f.goal.revision++,
+    f=>f.execution.generation++,f=>f.execution.pendingCalls++,f=>f.frame.facts.world.key='other',
+    f=>f.agent.inbox.nextTurn.push({id:'user'}),f=>f.execution.latestTerminal={phase:'unknown'}]){
+    const f=twoPages(); assert.equal(transportStop(f),true);change(f);
+    assert.equal(await f.tick(),false); assert.deepEqual(f.calls,[]);
+  }
+  const f=readFixture({recoverModelTransport:true});readStep(f,1,v=>{v.skipResult=true});advanceRead(f,2);
+  assert.equal(transportStop(f,{step:2}),false);
+  const manual=readFixture();assert.equal(manual.end('error'),false);
 });
