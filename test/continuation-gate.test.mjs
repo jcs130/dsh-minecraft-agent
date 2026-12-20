@@ -282,3 +282,51 @@ test('a fresh nearby SDK bank is only a current-body reference; projection canno
    assert.equal(observedShore(t),undefined,String(change))
  }
 });
+
+
+function socialHold(core) {
+  const f=injuryHold();
+  const {facts,advice,frame}=f, now=frame.nowMs;
+  advice.core=core;
+  advice.companions={allowedPeers:['TestPeer'],range:6,canSpeak:true,canWalk:true};
+  facts.performanceActivity.mode='idle';
+  facts.decisionStability.route.risks=[];
+  facts.decision.state.health=facts.decisionStability.health=20;
+  facts.decisionStability.position=[0,64,0];
+  facts.decisionStability.route.entities=[
+    {name:'TestPeer',id:2,kind:'player',visible:true,playerVerified:true,position:[2,64,0]}];
+  const messageId='c68bce19-ffe0-4c0c-b35e-a14e448a095a';
+  facts.socialRequest={messageId,channel:'public',speaker:'TestPeer',intent:'invite',text:'一起走吗',
+    observedAt:now-1000,expiresAt:now+20000,reply:{replyToMessageId:messageId}};
+  return f;
+}
+test('only a matching SDK reply can shorten an owned rest, with no dispatch or replay',async()=>{
+  const core={companionTurn:({facts,now})=>facts.socialRequest?.expiresAt>now?
+    {kind:'reply',replyToMessageId:facts.socialRequest.messageId}:null};
+  const f=socialHold(core);
+  assert.equal(await f.cycle(),true);
+  assert.deepEqual(f.calls,['edit','resume']);
+  assert.equal(f.advice.capabilities().socialResumes,1);
+  f.rest();assert.equal(await f.cycle(),false);
+  for(const port of [{},{companionTurn:()=>null},{companionTurn:()=>({kind:'approach'})},
+      {companionTurn:()=>({kind:'reply',replyToMessageId:'wrong'})}]){
+    assert.equal(await socialHold(port).cycle(),false);
+  }
+  for(const mutate of [g=>g.facts.socialRequest.expiresAt=0,g=>g.facts.socialRequest.messageId='different',
+    g=>g.facts.world.key='elsewhere',g=>g.execution.pendingCalls=1,g=>g.continuation.suspend()]){
+    const g=socialHold(core);
+    assert.equal(await g.cycle(async()=>mutate(g)),false);
+    assert.deepEqual(g.calls,['edit']);
+  }
+});
+test('installed companion policy carries a live public request into an idle review and rejects bystanders',async t=>{
+  const sdk=await import('agent-mc-world/client');
+  if(!sdk.companionTurn){assert.equal(await socialHold(sdk).cycle(),false);return;}
+  const f=socialHold(sdk);
+  assert.equal(await f.cycle(),true);
+  for(const change of [g=>g.facts.socialRequest.channel='whisper',g=>g.facts.socialRequest.speaker='Bystander',
+    g=>g.facts.socialRequest.expiresAt=g.frame.nowMs,g=>g.facts.decisionStability.route.entities=[],
+    g=>g.facts.socialRequest.reply.replyToMessageId='other',g=>g.advice.companions.canSpeak=false]){
+    const g=socialHold(sdk);change(g);assert.equal(await g.cycle(),false,String(change));
+  }
+});

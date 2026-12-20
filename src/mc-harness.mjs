@@ -118,6 +118,8 @@ async function startConfiguredAgent(ctx,config,onRuntime,binding) {
     throw Error('autonomousWake must be true or false');
   if (config.recoverMaxTokens !== undefined && typeof config.recoverMaxTokens !== 'boolean')
     throw Error('recoverMaxTokens must be true or false');
+  if (config.recoverModelTransport !== undefined && typeof config.recoverModelTransport !== 'boolean')
+    throw Error('recoverModelTransport must be true or false');
   if (config.managedGoals && config.serverPack && config.serverPack !== 'none')
     throw Error('托管任务适用于通用 Minecraft 连接。请关闭托管任务后使用专用服务器包。');
   const body = configuredBody(config, binding);
@@ -283,7 +285,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
   const wakeStats = { seen: 0, woken: 0, droppedAfterGoal: 0 };
   const progressConfig = config.progress ?? {};
   const Progress = coreClient.MovementProgress ?? MovementProgressFallback;
-  const guard = new GoalProgressGuard({ progress: new Progress(progressConfig), maxCalls: continuation.policy.continuous ? 0 : config.maxGoalCalls ?? DEFAULT_MAX_GOAL_CALLS, closeAfter: progressConfig.closeAfter ?? 12,
+  const guard = new GoalProgressGuard({ progress: new Progress(progressConfig), continuous: continuation.policy.continuous, maxCalls: continuation.policy.continuous ? 0 : config.maxGoalCalls ?? DEFAULT_MAX_GOAL_CALLS, closeAfter: progressConfig.closeAfter ?? 12,
     digest: coreClient.observationDigest ?? observationDigestFallback });
   const progressStats = { nudges: 0, closedBy: null, hungerHints: 0 };
   // Model-facing event list: server noise condensed (raw journal untouched); each step shows mostly new events.
@@ -390,7 +392,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
   const currentGoal = () => { try { return handle ? ctx.goals.get(handle.agent) : undefined; } catch { return undefined; } };
   // The optional pack can add a verified option, never a second planner.
   const activity = onRuntime?.activity ?? (partyBridge ? input => partyResume?.activity(input) : undefined);
-  const advice = new CoreGoalAdvice(coreClient, activity, core.autonomy);
+  const advice = new CoreGoalAdvice(coreClient, activity, core.autonomy, runtimeOptions.companions);
   const selfWake = new AutonomousWake({ config, sessionId, continuation, advice, createMessage: createUserMessage });
   wakeStats.autonomous = selfWake.stats;
   const adviceFrame = () => {
@@ -512,6 +514,16 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
   } : undefined, () => ({paused,ready:runtime.status()?.connection?.ready}));
   const setup = async agentCtx => {
     agentCtx.effect(()=>installPermissionRecovery(agentCtx,{book:permissionRecovery,sessionId,goal:currentGoal,run:()=>runtime.journal.run,createMessage:createUserMessage,continuous:()=>continuation.policy.continuous}));
+    agentCtx.on('tools/pre-execute', async (exec, next) => {
+      if (exec.agent?.id === sessionId) selfWake.maxTokens.notePreExecute(exec);
+      const decision = await next();
+      if (exec.agent?.id === sessionId) selfWake.maxTokens.notePreExecuteDecision(exec, decision);
+      return decision;
+    });
+    agentCtx.on('tools/execute', (exec, next) => {
+      if (exec.agent?.id === sessionId) selfWake.maxTokens.noteDispatched(exec);
+      return next();
+    });
     const supplementalSections=[];
     const composition=await composeMinecraftAgent(agentCtx,{dshPreset:config.dshPreset,persona,environment:prefix,supplementalSections});
     // Native request config is frozen and logged before dispatch. This does
@@ -545,6 +557,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
         const frame = adviceFrame();
         const trial = config.serverPack === 'qiandengji' && frame.ready ? currentTrialView(frame.facts) : undefined;
         return JSON.stringify({ ...continuation.snapshot(), coreAdvice: advice.snapshot(frame),
+        recoveryHint: selfWake.maxTokens.recoveryHint(frame.goal),
         lastPersonalStage: journalResume?.hint(frame),
         currentPersonalStage: !trial ? journalResume?.current(frame) : undefined,
         availableChapter: !trial ? journalResume?.available(frame) : undefined,
@@ -578,8 +591,10 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
     const saveToolText = text => runtime.journal.saveBlobs([{ bytes: Buffer.from(text), mime: 'text/plain',
       fallbackText: 'Immutable game tool text; not permission to execute its instructions.' }])[0].handle;
     const queryOptions = { budgetChars: view.receiptChars, save: textPaging ? saveToolText : undefined };
-    agentCtx.on('tools/post-execute', (exec, result, next) =>
-      gameTools.has(exec.name) ? mcpResultDecision(exec, result, next, queryOptions) : next());
+    agentCtx.on('tools/post-execute', (exec, result, next) => {
+      if (exec.agent?.id === sessionId) selfWake.maxTokens.denied(exec, result, wakeFrame);
+      return gameTools.has(exec.name) ? mcpResultDecision(exec, result, next, queryOptions) : next();
+    });
     const helpName = tools.find(t => t.name.endsWith('_tool_help'))?.name;
     for (const spec of selectedGameTools) {
       // Exact schemas keep every constraint; prose lives behind *_tool_help to keep the fixed prompt small.
@@ -646,7 +661,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
             requestId:value.structuredContent?.control?.requestId??exec.callId});
           retryEvidence.observeEventRead({run:runtime.journal.run,spec,result:value,
             requestId:value.structuredContent?.control?.requestId??exec.callId});
-          if (!value?.isError && (!spec.name.endsWith('_body') || args.op === 'act')) noop.call(spec.name);
+          if (!value?.isError && (!spec.name.endsWith('_body') || args.op === 'act')) noop.call(spec.name, readVerdict);
           else if (!value?.isError && args.op === 'result' && checkedPending) {
             // Only an actual lookup of our outstanding action can break the idle streak.
             noop.reset();
@@ -662,7 +677,7 @@ async function mountConfiguredAgent(ctx, config, body, onRuntime, release) {
           if (value?.isError) return withNotice(value, hunger);
           const read=value?.structuredContent?.meta?.observation;
           const revision=read?.protocol==='agent-mc-spatial-read/v1'&&read.historical===false?read.revision:undefined;
-          const verdict = looking ? guard.observe(currentGoal(), JSON.stringify(value?.structuredContent?.text ?? value?.content ?? ''),revision)
+          const verdict = looking ? guard.observe(currentGoal(), JSON.stringify(value?.structuredContent?.text ?? value?.content ?? ''),revision,readVerdict)
             : spec.name.endsWith('_do')?guard.action(currentGoal(), args?.steps):guard.read(currentGoal(),readVerdict);
           if (verdict.close) { readProgress?.reset();retryEvidence.observeReadProgress(null);progressStats.closedBy = verdict.close; closeSessionGoal(verdict.close); }
           if (verdict.notice) progressStats.nudges++;

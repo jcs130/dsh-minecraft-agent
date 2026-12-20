@@ -140,3 +140,58 @@ test('tool-registry changes carry no user text, preserve current schemas and do 
   assert.deepEqual(body.messages.map(m=>m.content),[render(hist[0]),render(out[2]),'stop now'])
   assert.deepEqual(original,hist)
 })
+
+test('optional sampling overrides are forwarded only when configured and reject invalid values', async t => {
+  const bodies = []
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    bodies.push(JSON.parse(options.body))
+    return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+  })
+  let adapter
+  const model = 'fixture'
+  const messages = [snapshot(1)]
+  apply({ logger: { info() {} }, llm: { registerAdapter(_r, a) { adapter = a } } }, { models: [{ id: model }] })
+  await Array.fromAsync(adapter.stream({ provider: PROVIDER, model, messages }))
+  for (const key of ['presence_penalty', 'frequency_penalty', 'repetition_penalty', 'penalty_last_n']) {
+    assert.equal(Object.hasOwn(bodies[0], key), false)
+  }
+  apply({ logger: { info() {} }, llm: { registerAdapter(_r, a) { adapter = a } } }, {
+    models: [{ id: model }],
+    sampling: { presencePenalty: 1.0, frequencyPenalty: 0.2, repetitionPenalty: 1.05, penaltyLastN: 512, temperature: 0.6 },
+  })
+  await Array.fromAsync(adapter.stream({ provider: PROVIDER, model, messages }))
+  assert.equal(bodies[1].presence_penalty, 1.0)
+  assert.equal(bodies[1].frequency_penalty, 0.2)
+  assert.equal(bodies[1].repetition_penalty, 1.05)
+  assert.equal(bodies[1].penalty_last_n, 512)
+  assert.equal(bodies[1].temperature, 0.6)
+  await Array.fromAsync(adapter.stream({ provider: PROVIDER, model, messages, temperature: 0.9 }))
+  assert.equal(bodies[2].temperature, 0.9)
+  apply({ logger: { info() {} }, llm: { registerAdapter(_r, a) { adapter = a } } }, {
+    models: [{ id: model }],
+    sampling: { penaltyLastN: 0 },
+  })
+  await assert.rejects(() => Array.fromAsync(adapter.stream({ provider: PROVIDER, model, messages })), /penaltyLastN/)
+})
+
+
+test('only a refused loopback connection before inference retries once, preserving cancellation', async t=>{
+  let adapter,calls=0,fail='ECONNREFUSED',controller;
+  t.mock.method(globalThis,'fetch',async()=>{
+    calls++;
+    if(fail==='HTTP')return new Response('',{status:503});
+    if(fail==='ABORT')queueMicrotask(()=>controller.abort());
+    if(calls===1||fail==='ALWAYS')throw new TypeError('unavailable',{cause:{code:fail==='ALWAYS'||fail==='ABORT'?'ECONNREFUSED':fail}});
+    return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+  });
+  const run=(baseURL='http://127.0.0.1:8080/v1')=>{
+    calls=0;controller=new AbortController();
+    apply({logger:{info(){}},llm:{registerAdapter(_r,a){adapter=a}}},{baseURL,models:[{id:'fixture'}]});
+    return Array.fromAsync(adapter.stream({provider:PROVIDER,model:'fixture',messages:[snapshot(1)],signal:controller.signal}));
+  };
+  await run(); assert.equal(calls,2);
+  await assert.rejects(run('https://fixture.invalid/v1'));assert.equal(calls,1);
+  for(fail of ['HTTP','ABORT','ECONNRESET','ALWAYS']){
+    await assert.rejects(run());assert.equal(calls,fail==='ALWAYS'?2:1);
+  }
+});

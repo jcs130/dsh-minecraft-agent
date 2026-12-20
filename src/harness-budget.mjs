@@ -217,7 +217,12 @@ export class ChatGuard {
 /** Counts consecutive goal rounds that issued no game tool call. */
 export class NoopRounds {
   constructor(limit = 3, isGameTool = () => true) { this.limit = limit; this.isGameTool = isGameTool; this.streak = 0; this.acted = false; }
-  call(name) { if (this.isGameTool(name)) this.acted = true; }
+  call(name, evidence) {
+    // A new SDK read tool may not be in the static quiet list. A repeated
+    // idle read cannot reset the streak just because the tool name changed.
+    if (unchangedRead(evidence)) return;
+    if (this.isGameTool(name)) this.acted = true;
+  }
   /** Call at each turn end; returns true when the streak reaches the limit. */
   end() { this.streak = this.acted ? 0 : this.streak + 1; this.acted = false; return this.limit > 0 && this.streak >= this.limit; }
   reset() { this.streak = 0; this.acted = false; }
@@ -397,8 +402,13 @@ export class MovementProgressFallback {
 /** Per-goal guard: nudge on wandering, close the goal on continued wandering or an exhausted call budget. */
 export const DEFAULT_MAX_GOAL_CALLS = 80;
 export const DEFAULT_FOOD_THRESHOLD = 15;
+function unchangedRead(evidence) {
+  return evidence?.kind === 'readOnly' && evidence.knownIdle === true &&
+    evidence.newInformation === false && evidence.repetitive === true;
+}
+
 export class GoalProgressGuard {
-  constructor({ progress, maxCalls = DEFAULT_MAX_GOAL_CALLS, closeAfter = 12, digest = observationDigestFallback } = {}) { Object.assign(this, { progress, maxCalls, closeAfter, digest }); this.goalId = null; this.calls = 0; }
+  constructor({ progress, maxCalls = DEFAULT_MAX_GOAL_CALLS, closeAfter = 12, digest = observationDigestFallback, continuous = false } = {}) { Object.assign(this, { progress, maxCalls, closeAfter, digest, continuous }); this.goalId = null; this.calls = 0; }
   /** Call once per model step; returns a close reason or null. */
   step(goal) {
     if (goal?.phase !== 'active') return null;
@@ -412,7 +422,8 @@ export class GoalProgressGuard {
     return this.judge(this.progress.record(steps), 'move');
   }
   /** Call for each look-around tool with its result text. */
-  observe(goal, text, revision) {
+  observe(goal, text, revision, evidence) {
+    if (unchangedRead(evidence)) return this.read(goal, evidence);
     if (goal?.phase !== 'active' || typeof this.progress.recordObservation !== 'function') return {};
     const digest=typeof revision==='string'&&/^[a-f0-9]{64}$/.test(revision)?revision:this.digest(text);
     return this.judge(this.progress.recordObservation(digest), 'look');
@@ -434,7 +445,10 @@ export class GoalProgressGuard {
     if (this.closeAfter > 0 && v.streak >= this.closeAfter) return { close: kind === 'look' ? `${v.streak} actions without progress, ending in repeated look-arounds with nothing new`
       : control ? `${v.streak} control-only actions without observed task progress`
       : `${v.streak} movement-only actions in one ~${v.spread}-block area without new ground` };
-    return { notice: `[宿主提示] 最近 ${v.streak} 次${what}。目标若已达成请调用 update_goal 标记完成并停下；否则换一件实际的事或去新的区域。继续原地打转会暂停本目标并保留进度，不算完成。` };
+    const next = this.continuous
+      ? '保留未完成的目标，按真实回执调整方法。若阶段已达成，选择下一个可验证的小目标。'
+      : '目标若已达成请调用 update_goal 标记完成并停下，否则换一件实际的事或去新的区域。';
+    return { notice: `[宿主提示] 最近 ${v.streak} 次${what}。${next}继续原地打转会暂停本目标并保留进度，不算完成。` };
   }
 }
 
