@@ -42,6 +42,80 @@ function fixture(options = {}, core = sdk) {
     poll(nowMs) { sample(nowMs); return wake.poll(frame); } };
 }
 
+function proofFrame() {
+  const f = fixture();
+  const facts = f.frame.facts = {
+    world: {key: 'fixture:land', revision: 3},
+    performanceActivity: {mode: 'idle', scopeId: 'body'},
+    liveQueue: {running: null, hold: null, waiting: []},
+    decisionStability: {identity: ['realm','owner'], route: {worldRevision: 3, generation: 2, risks: []}},
+    readiness: {admissionReview: [{slot: 2, revision: 4}]},
+    idleWork: {admissionReview: [{slot: 2, revision: 4, reason: 'untrusted details'}]},
+  };
+  function sample(at) {
+    facts.liveQueue.observedAt = facts.performanceActivity.observedAt = facts.readiness.at =
+      facts.idleWork.sampledAtMs = at;
+    facts.decisionStability.sampledAtMs = at + 5;
+    f.sample(at + 5);
+  }
+  sample(100);
+  return {...f, facts, sample};
+}
+
+test('the host projects only the SDK-supported held slot, never its reason or an executable goal', () => {
+  const {advice, frame, facts, sample} = proofFrame();
+  const slots = [{slot: 2, revision: 4}];
+  const note = sdk.describeIdleWork?.({sampledAtMs: 100, admissionReview: slots})?.[0];
+  const view = advice.snapshot(frame);
+  assert.equal(view.reviewNote, note);
+  assert.deepEqual(view.admissionReview, note ? slots : undefined);
+  assert.doesNotMatch(JSON.stringify(view), /untrusted details/);
+  if (note) assert.notEqual(view.activity?.optionId, 'goal');
+  delete facts.readiness.admissionReview;
+  facts.idleWork = {goal:{slot:2,revision:4,total:3,completed:0}};
+  sample(200);
+  assert.equal(advice.snapshot(frame).admissionReview, undefined);
+  facts.readiness.stationaryArrival = 2;
+  sample(300);
+  const arrival = sdk.actionStateText?.(facts.liveQueue, {at:300,gates:[],stationaryArrival:2}, 305);
+  assert.equal(advice.snapshot(frame).stationaryArrival, arrival?.includes('#2') ? 2 : undefined);
+  assert.equal(advice.stats().advanced, 0);
+  facts.readiness.stationaryArrival = 1;
+  assert.equal(advice.snapshot(frame).stationaryArrival, undefined);
+  assert.equal(advice.stats().admitted, 0);
+});
+
+test('only a live review can spend a bounded SDK recheck and it must survive final admission', () => {
+  const available = !!sdk.describeIdleWork?.({sampledAtMs:0,admissionReview:[{slot:2,revision:4}]})?.length;
+  for (const change of [
+    f => f.facts.idleWork.admissionReview[0].revision++,
+    f => f.facts.readiness.at--,
+    f => f.facts.world.key = 'fixture:other',
+    f => f.facts.decisionStability.identity[1] = 'another',
+    f => f.facts.liveQueue.hold = 'combat',
+    f => f.frame.execution.pendingCalls++,
+    f => f.goal.activation = 'disarmed',
+    f => f.frame.ready = false,
+  ]) {
+    const f = proofFrame();
+    for (const [at, cue] of [[90100,'initial'],[270100,'retry']]) {
+      f.sample(at);
+      assert.equal(f.advice.takeIdleCue(f.frame), cue);
+    }
+    f.sample(450100);
+    assert.equal(f.wake.poll(f.frame), available);
+    if (available) {
+      assert.equal(f.wake.stats.lastCue, 'admission');
+      assert.doesNotMatch(f.sent[0].content[0].text, /发言|草稿/);
+      f.sample(900100);
+      assert.equal(f.wake.poll(f.frame), false);
+      change(f);
+      assert.equal(f.wake.admit(f.sent, () => f.frame), false, String(change));
+      assert.equal(f.advice.snapshot(f.frame)?.admissionReview, undefined);
+    } else assert.equal(f.sent.length, 0);
+  }
+});
+
 test('the installed DSH goal driver schedules the only opening round at explicit activation', async () => {
   const f = fixture(), root = new Context(), agents = new Map(), queued = [];
   const services = await root.plugin({ name: 'offline-wake-services', apply(ctx) {
@@ -1050,4 +1124,63 @@ test('transport recovery fails closed for partial output, stale ownership, ambig
   const f=readFixture({recoverModelTransport:true});readStep(f,1,v=>{v.skipResult=true});advanceRead(f,2);
   assert.equal(transportStop(f,{step:2}),false);
   const manual=readFixture();assert.equal(manual.end('error'),false);
+});
+
+test('installed round driver disarms on agent/error before turn/end and recovers only the same silent attempt', async () => {
+  const f = tokenFixture({ recoverModelTransport: true });
+  const root = new Context(), agents = new Map(), queued = [], seen = [];
+  const services = await root.plugin({name: 'transport-events', apply(ctx) {
+    ctx.provide('agents', { get:id => agents.get(id), list:() => [...agents.values()],
+      withoutInitiator: callback => callback(), currentInitiator: () => undefined });
+    new SessionStore(ctx);
+    new SessionProjectionRegistry(ctx);
+    ctx.on('goal/activation-changed', ({goal}) => {
+      if (goal?.activation === 'disarmed') seen.push('disarm');
+      f.max.activation(goal);
+    });
+    ctx.on('agent/error', payload => f.max.agentError(payload));
+    ctx.on('session/event', (session,event) => {
+      f.max.event(session,event);
+      if (event.type === 'turn/end') {
+        seen.push('end');
+        f.max.ended(session,event);
+      }
+    });
+  }}).await();
+  const goals = await root.plugin(GoalService).await();
+  const driver = await root.plugin(roundDriver).await();
+  try {
+    const {agent} = f;
+    agent.session = root.sessions.create(owner);
+    agent.followup = message => { queued.push(message); agent.inbox.nextTurn.push(message); };
+    agents.set(agent.id, agent);
+    const ports = { ...f.ports, goals: root.goals, flush: () => root.sessions.flush(agent.session) };
+    const created = await activateConfiguredGoal(f.config, ports);
+    f.frame.goal = created;
+    f.frame.facts = {world:{key:'fixture:land', revision:5}};
+    f.continuation.bind(created);
+    f.wake.bind(created);
+    await setImmediate();
+    const message = agent.inbox.nextTurn.shift();
+    agent.status = 'running';
+    const step = {turn:1,step:1}, failure = {code:'TRANSPORT',message:'fixture'};
+    agent.session.append('turn/start', {turn:1});
+    agent.session.append('step/start', step);
+    f.max.enter({ agent,...step,messages:[message],signal:f.controller.signal },()=>f.frame);
+    agent.session.append('user/message',message,{surfaceOp:'append'});
+    agent.session.append('assistant/attempt',{...step,stream:[
+      {type:'chunk',chunk:{type:'finish',reason:{kind:'error',failure}}}]});
+    agent.session.append('step/end',step);
+    root.emit('agent/error',{agent,...step,error:{failure}});
+    agent.session.append('turn/end',{turn:1,reason:{kind:'error',error:failure}});
+    agent.status='idle';
+    f.frame.goal=root.goals.get(agent);
+    assert.deepEqual(seen.slice(-2),['disarm','end']);
+    assert.equal(f.frame.goal.activation,'disarmed');
+    f.frame.nowMs=30_000;
+    assert.equal(await f.continuation.tick(ports),true);
+    await setImmediate();
+    assert.deepEqual(queued.map(m => [m.source.goalId,m.source.round]),[[created.id,1],[created.id,2]]);
+    assert.deepEqual(f.sent,[]);
+  } finally { await driver.dispose(); await goals.dispose(); await services.dispose(); }
 });

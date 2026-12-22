@@ -30,6 +30,44 @@ const canonicalWork = name => name === 'mymc_do' ? 'mc_do' : name === 'mymc_scri
 const activityWorld = facts => JSON.stringify([facts?.world?.key, facts?.performanceActivity?.scopeId,
   facts?.decisionStability?.identity, facts?.decisionStability?.route?.generation]);
 
+// The SDK owns proof renewal. Only present a current board projection from
+// this body and the same queue sample. Never forward a raw hold reason.
+function goalReview(core, frame, work) {
+  const { facts, execution, goal, nowMs = Date.now() } = frame;
+  const d = facts?.decisionStability, r = facts?.readiness, world = facts?.world;
+  const at = work?.sampledAtMs;
+  if (!work || !r || frame.blocked || goal?.activation !== 'armed' || !execution?.run ||
+      (facts.run !== undefined && facts.run !== execution.run) ||
+      !Number.isSafeInteger(at) || at !== r.at || at !== facts.liveQueue?.observedAt ||
+      at !== facts.performanceActivity?.observedAt || !Number.isSafeInteger(d?.sampledAtMs) ||
+      Math.abs(at - d.sampledAtMs) > 500 || !world?.key || world.key === '*' ||
+      world.source === 'unknown' || !Number.isSafeInteger(world.revision) ||
+      d.route?.worldRevision !== world.revision || !d.identity?.[0] || !d.identity[1] ||
+      bodyAttention(frame) !== 'idle' || d.route.risks?.length || r.engaging || r.escaping ||
+      r.submerged || r.commandBusy || r.windowId != null || r.meal || work.meal ||
+      r.collaboration || r.pausedGoalsOnly || r.blockedGoalsOnly || r.inactiveMixGoals ||
+      work.parked || work.collaborationWait || work.inactiveMix || work.blockedBuild) return;
+  const validSlot = slot => Number.isSafeInteger(slot) && slot > 0 && slot <= 5;
+  const rows = work.admissionReview;
+  if (rows || r.admissionReview) {
+    if (work.goal || !Array.isArray(rows) || !rows.length || rows.length > 5 ||
+        !Array.isArray(r.admissionReview) || rows.length !== r.admissionReview.length ||
+        !rows.every((v,i) => validSlot(v?.slot) && Number.isSafeInteger(v.revision) && v.revision > 0 &&
+          v.slot === r.admissionReview[i]?.slot && v.revision === r.admissionReview[i].revision) ||
+        new Set(rows.map(row => row.slot)).size !== rows.length) return;
+    const admissionReview = rows.map(({slot,revision}) => ({slot,revision}));
+    const reviewNote = core.describeIdleWork?.({sampledAtMs:at, admissionReview})?.[0];
+    if (reviewNote) return { admissionReview, reviewNote };
+    return;
+  }
+  const stationaryArrival = r.stationaryArrival;
+  if (!validSlot(stationaryArrival) || work.goal?.slot !== stationaryArrival ||
+      !Number.isSafeInteger(work.goal.revision) || work.goal.revision < 1) return;
+  const reviewNote = core.actionStateText?.({observedAt:at, running:null, hold:null, waiting:[]},
+    {at, gates:[], stationaryArrival}, nowMs);
+  if (reviewNote) return { stationaryArrival, reviewNote };
+}
+
 const walkContext = (owner, facts, revision) => {
   const d=facts.decisionStability;
   return JSON.stringify([activityWorld(facts),owner.stage,owner.localId,d.route.positionEpoch,revision,d.health,d.food]);
@@ -48,7 +86,7 @@ function activityView(frame, work, port, action) {
   const scoped = activityKey(view?.stageId);
   const progress = scoped ? { progress: view.progress, target: view.target }
     : stage?.total > 0 ? { progress: stage.completed, target: stage.total } : {};
-  const options = [{ id: 'goal', kind: 'resume', available: true },
+  const options = [{ id: 'goal', kind: 'resume', available: scoped || !work?.admissionReview?.length },
     { id: 'facts', kind: 'inspect', available: !!facts }];
   if ((scoped || view?.supplemental === true) && Array.isArray(view.options)) {
     for (const o of view.options) {
@@ -251,10 +289,9 @@ export class CoreGoalAdvice {
       planner: !this.Session && this.Planner && new this.Planner(),
       feedback: BlockedWorkFeedback && new BlockedWorkFeedback(), owners: new Map(), outcomes: [],
       recovery: !this.Session && this.Recovery && new this.Recovery(),
-      // Preserve the public SDK's initial/retry timing. A recheck is only
-      // possible on the SDK's verified refusal edge, never on a periodic timer.
+      // Keep the SDK clock. One bounded recheck also covers a current proof hold.
       idle: this.Idle && new this.Idle(typeof this.Idle.prototype.noteRefusal === 'function'
-        ? { recheckAfterRetryMs: 180_000, maxRechecks: 0 } : undefined), refusals: new Set(),
+        ? { recheckAfterRetryMs: 180_000, maxRechecks: 1 } : undefined), refusals: new Set(),
     };
     return this.state;
   }
@@ -848,6 +885,15 @@ export class CoreGoalAdvice {
     this.sessionStats.admittedAdvice++;
   }
 
+  admissionKey(frame) {
+    if (!frame.facts?.idleWork?.admissionReview || this.idleBlocked(frame)) return;
+    const work = this.core.currentIdleWork?.(frame.facts, frame.nowMs ?? Date.now());
+    const review = goalReview(this.core, frame, work);
+    if (!review?.admissionReview) return;
+    const {uuid, instanceId, revision} = frame.facts.world;
+    return JSON.stringify([activityWorld(frame.facts), uuid, instanceId, revision, review.admissionReview]);
+  }
+
   sample(frame, { endTurn = false, events = [] } = {}) {
     const { goal, execution, ready, facts, nowMs = Date.now() } = frame;
     const state = this.scope(goal, execution, ready, frame.ownedHold);
@@ -876,10 +922,13 @@ export class CoreGoalAdvice {
     // DSH can be busy when the SDK issues its one initial/retry cue. Keep it
     // until host admission or a real wake consumes it. A turn boundary may
     // sample readiness but must never schedule the next turn itself.
-    const cue = !state.wake && state.idle?.sample({ nowMs: nowMs - state.heldMs, ready, busy });
+    const admission = !state.wake && !busy && this.admissionKey(frame);
+    const cue = !state.wake && state.idle?.sample({ nowMs: nowMs - state.heldMs, ready, busy,
+      ...(admission ? {recheck:true} : {}) });
     if (cue) {
-      state.cue = cue;
-      state.wake = { cue, atMs: nowMs, revision: goal.revision, execution: execution.revision };
+      const review = cue === 'recheck' && admission || undefined;
+      state.cue = review ? 'admission' : cue;
+      state.wake = { cue:state.cue, review, atMs: nowMs, revision: goal.revision, execution: execution.revision };
     }
     state.atBoundary = endTurn;
     const work = this.core.currentIdleWork?.(facts, nowMs);
@@ -901,7 +950,8 @@ export class CoreGoalAdvice {
     const wake = state?.wake;
     if (!wake || state.atBoundary) return;
     if (this.idleBlocked(frame) || state.activityScope !== frame.facts?.performanceActivity?.scopeId ||
-        wake.cue === 'recheck' && (frame.nowMs ?? Date.now()) - wake.atMs >= 90_000 ||
+        (wake.cue === 'recheck' || wake.review) && (frame.nowMs ?? Date.now()) - wake.atMs >= 90_000 ||
+        wake.review && wake.review !== this.admissionKey(frame) ||
         wake.revision !== frame.goal.revision || wake.execution !== frame.execution.revision)
       return this.resetIdle(state);
     state.wake = undefined;
@@ -918,7 +968,9 @@ export class CoreGoalAdvice {
     const current = state && state.planWorld === activityWorld(frame.facts);
     const hint = value => current && value && nowMs >= value.at && nowMs - value.at <= 30_000 && !this.idleBlocked(frame);
     const bank = !pending && observedShore(frame);
+    const work = current && !pending && !this.idleBlocked(frame) && this.core.currentIdleWork?.(frame.facts, nowMs);
     if (state && goal.activation === 'armed') return { activity: current ? state.activity : undefined,
+      ...goalReview(this.core, frame, work),
       ...(bank ? { confirmedShore: { ...bank, guidance: bank.source==='last-confirmed-shore' ? '仍在长水域。核心保留了本次连接上次站稳的岸点，未证明现在仍然安全。若本人决定返回，先核对路线与身体限制，移动后按原回执核实离水和站稳。' : '核心已观察到附近干岸。它是候选落脚点。只在当前工具与安全条件允许时考虑短段移动，站稳且离水后再确认上岸。' } } : {}),
       ...(this.idleBlocked(frame) && frame.facts?.performanceActivity ? {
         bodyAttention: pending ? 'outstanding' : bodyAttention(frame) } : {}),
@@ -959,10 +1011,10 @@ export function nativeGoalRounds(config = {}) {
  * user instruction, game event or task. The native goal driver owns round one. */
 export class AutonomousWake {
   epoch = 0;
-  constructor({ config, sessionId, continuation, advice, createMessage }) {
+  constructor({ config, sessionId, continuation, advice, createMessage, lookupTask }) {
     this.objective = config.goal?.trim();
     this.enabled = config.autonomousWake === true && continuation.policy.continuous && !!this.objective;
-    Object.assign(this, { sessionId, continuation, advice, createMessage });
+    Object.assign(this, { sessionId, continuation, advice, createMessage, lookupTask });
     this.maxTokens = new MaxTokenRecovery(this, config.recoverMaxTokens === true && this.enabled,
       config.recoverModelTransport === true);
     this.stats = { enabled: this.enabled, sent: 0, maxTokens: this.maxTokens.stats };
@@ -972,12 +1024,15 @@ export class AutonomousWake {
   }
   suspend() { this.epoch++; this.goalId = undefined; this.notice = undefined; this.maxTokens.cancel(); }
   eligible(frame, activation = 'armed') {
+    return this.ownsFrame(frame, activation) && !this.advice.busy(frame);
+  }
+  ownsFrame(frame, activation) {
     const { agent, agents, goal, execution, ready, blocked } = frame;
     if (!this.goalId || !ready || blocked || this.continuation.hold || !this.continuation.owns(goal)
       || goal.id !== this.goalId || goal.objective?.trim() !== this.objective
       || goal.phase !== 'active' || goal.activation !== activation || goal.roundsStarted >= goal.maxGoalRounds
       || !Number.isSafeInteger(goal.revision) || !execution?.run || !Number.isSafeInteger(execution.generation)
-      || execution.phase !== 'started' || this.advice.busy(frame)) return false;
+      || execution.phase !== 'started') return false;
     return agent?.id === this.sessionId && agent.session.id === this.sessionId &&
       agents.get(this.sessionId) === agent && agents.roots?.().includes(agent) &&
       !agents.list().some(child => child.status !== 'idle' && agents.isOwnedBy(child.id, agent));
@@ -995,14 +1050,18 @@ export class AutonomousWake {
     }
     if (!this.canSteer(frame)) return false;
     const cue = this.advice.takeIdleCue(frame);
-    if (!['initial', 'retry', 'recheck'].includes(cue)) return false;
+    if (!['initial', 'retry', 'recheck', 'admission'].includes(cue)) return false;
+    const review = cue === 'admission' ? this.advice.admissionKey(frame) : undefined;
+    if (cue === 'admission' && !review) return false;
     const message = this.createMessage({
       source: { kind: 'mc-autonomy', form: 'notice', summary: 'Minecraft idle readiness ' + cue },
-      content: [{ type: 'text', text: cue === 'recheck'
+      content: [{ type: 'text', text: cue === 'admission'
+        ? '原目标的前提仍待复核。保留原槽，按最新事实核对，不重领或结案。没有新增授权。'
+        : cue === 'recheck'
         ? '公共发言草稿被重复拒绝，未发出。不要重发。核对当前目标与现场，选择其他可行行动。'
         : '宿主空闲提示。仅按已授权的当前目标核对现场、在途任务和原始回执。没有新的玩家指令，未确认的动作不得重发。' }],
     });
-    this.notice = { id: message.id, revision: goal.revision, run: execution.run, generation: execution.generation,
+    this.notice = { id: message.id, review, revision: goal.revision, run: execution.run, generation: execution.generation,
       executionRevision: execution.revision, scope: frame.facts?.performanceActivity?.scopeId, agent };
     const latest = readFrame();
     if (!this.canSteer(latest) || !this.admit([message], () => latest)) {
@@ -1022,6 +1081,7 @@ export class AutonomousWake {
     const notice = this.notice, frame = readFrame();
     if (!notice || messages.length !== 1 || messages[0].id !== notice.id) return false;
     const allowed = this.eligible(frame) && frame.agent === notice.agent && !this.advice.idleBlocked(frame)
+      && (!notice.review || notice.review === this.advice.admissionKey(frame))
       && notice.scope === frame.facts?.performanceActivity?.scopeId
       && notice.revision === frame.goal.revision && notice.run === frame.execution.run
       && notice.generation === frame.execution.generation && notice.executionRevision === frame.execution.revision;
@@ -1043,7 +1103,7 @@ const READ_ONLY_MEMORY_ACTIONS = new Set(['help', 'search', 'get']);
 const MAX_TOKENS_RECOVERY_HINT = '上轮输出达到上限。避免重复循环，保留未完成的目标。核对最近回执与同伴的新请求，已有结论不重复查，选择能验证进展的一小步。未知动作只按原 ID 核实。';
 const TRANSPORT_RECOVERY_HINT = '上轮模型连接中断，延续原目标与已确认的结果。先看当前现场与仍有效的同伴请求，不重发先前动作。';
 function recoveryReason(p, reason) {
-  if (reason?.kind === 'max-tokens' && !p.transport) return 'max-tokens';
+  if (reason?.kind === 'max-tokens' && !p.transport && !p.walkId) return 'max-tokens';
   if (reason?.kind === 'error' && reason.error?.code === 'TRANSPORT' && p.transport) return 'transport';
 }
 function isReadOnlyMemoryResult(spec, rawArgs, outcome) {
@@ -1089,6 +1149,18 @@ class MaxTokenRecovery {
     if (state !== 'resuming') this.recoveryNotice = undefined;
     delete this.stats.nextAt;
   }
+  // DSH emits agent/error after the failed attempt but before committing
+  // turn/end. It is not by itself authority to retry or to disarm the proof.
+  agentError({ agent, turn, step, error }) {
+    const p = this.proof;
+    if (p?.transport && !p.due && !p.errorSeen && p.agent === agent &&
+        p.session === agent.session && p.turn === turn && p.step === step &&
+        !p.signal?.aborted && error?.failure?.code === 'TRANSPORT') {
+      p.errorSeen = true;
+      return;
+    }
+    this.cancel();
+  }
   notePreExecute(exec) {
     if (!this.proof || !exec || typeof exec !== 'object') return;
     this.preExec.set(exec, { stage: 'pending' });
@@ -1106,7 +1178,7 @@ class MaxTokenRecovery {
   // owner-directed goal turn. The assistant proposal, DSH call, host/SDK proof
   // and committed DSH result must all agree. Never infer read or non-dispatch
   // authority from a tool name, error prose or model-generated text.
-  event(session, { type, data }) {
+  event(session, { type, data, seq }) {
     const p = this.proof;
     if (!p) return;
     if (session !== p.session || ['turn/start', 'goal/change', 'request/error'].includes(type)) return this.cancel();
@@ -1121,10 +1193,11 @@ class MaxTokenRecovery {
           data.stream.length !== 1 || part?.type !== 'chunk' || part.chunk?.type !== 'finish' ||
           part.chunk.reason?.kind !== 'error' || part.chunk.reason.failure?.code !== 'TRANSPORT') return this.cancel();
       p.transport = true;
+      p.attemptSeq = seq;
       return;
     }
     if (!['assistant/message', 'tool/call', 'tool/result'].includes(type)) return;
-    if (p.transport) return this.cancel();
+    if (p.transport || p.walkId) return this.cancel();
     if (p.due || data.turn !== p.turn || data.step !== p.step || p.finished) return this.cancel();
     if (type === 'assistant/message') {
       p.output = true;
@@ -1221,12 +1294,21 @@ class MaxTokenRecovery {
     this.cancel();
     if (!this.stats.enabled || this.stats.attempts || step !== 1 || signal?.aborted || messages?.length !== 1) return;
     const frame = readFrame(), { goal, execution } = frame, [message] = messages;
-    if (agent !== frame.agent || !this.wake.eligible(frame) ||
+    if (agent !== frame.agent || !this.wake.ownsFrame(frame, 'armed') ||
       execution.protocol !== 'agent-mc-execution-state/v1' || execution.scope !== 'runtime-receipts' || !execution.revision) return;
     const source = message.source;
     if (!(source?.kind === 'goal' && source.goalId === goal.id && source.revision === goal.revision
       && source.round === goal.roundsStarted + 1 || source?.kind === 'mc-autonomy' && message.id === this.wake.notice?.id)) return;
-    this.proof = { agent, session: agent.session, turn, signal, id: goal.id, revision: goal.revision,
+    // A prior turn can still own one accepted walk. Remember only its ID.
+    // Busy work still vetoes wakes and resumes. No model output is eligible
+    // on this path, including reads or a truncated response.
+    let walkId;
+    if (this.wake.advice.busy(frame)) {
+      if (!this.transportEnabled || source.kind !== 'goal' || frame.facts?.decisionStability?.route?.risks?.length) return;
+      walkId = this.wake.advice.ownedWalk(frame);
+      if (!walkId) return;
+    }
+    this.proof = { agent, session: agent.session, turn, signal, id: goal.id, revision: goal.revision, walkId,
       messageId: message.id, step, seen: new Set(), denied: new Set(),
       round: source.kind === 'goal' ? source.round : undefined,
       world: activityWorld(frame.facts), worldRevision: frame.facts?.world?.revision,
@@ -1237,14 +1319,28 @@ class MaxTokenRecovery {
     if (!p) return;
     const last = p.session.eventAt?.(p.session.seq - 1);
     if (goal?.activation !== 'disarmed' || goal.id !== p.id || goal.revision !== p.revision ||
-      last?.type !== 'turn/end' || last.data.turn !== p.turn || !recoveryReason(p, last.data.reason))
-      return this.cancel();
+        last?.data?.turn !== p.turn || p.earlyDisarm !== undefined) return this.cancel();
+    // The native round driver can disarm synchronously on agent/error, before
+    // the loop appends turn/end in finally. Hold this edge for just that event.
+    if (p.transport && Number.isSafeInteger(p.attemptSeq) && last.type === 'step/end' &&
+        last.seq === p.attemptSeq + 1 && last.data.step === p.step) {
+      p.earlyDisarm = last.seq;
+      return;
+    }
+    if (last.type !== 'turn/end' || !recoveryReason(p, last.data.reason)) return this.cancel();
     p.disarmSeq = last.seq;
   }
   ended(session, event, now = this.wake.continuation.now()) {
     const p = this.proof;
     const reason = event.data.reason?.kind;
     const cause = p && recoveryReason(p, event.data.reason);
+    if (p?.earlyDisarm !== undefined) {
+      if (cause !== 'transport' || !p.errorSeen || event.seq !== p.earlyDisarm + 1) {
+        this.cancel('ineligible');
+        return false;
+      }
+      p.disarmSeq = event.seq;
+    }
     if (reason !== 'max-tokens' && !cause) {
       this.cancel();
       if (this.stats.enabled && this.stats.attempts && this.lastResumeAt !== undefined &&
@@ -1292,6 +1388,33 @@ class MaxTokenRecovery {
   async resume({ goals, agent, flush, ready }, readFrame) {
     const p = this.proof;
     if (!p?.due || this.stats.attempts) return false;
+    const receiptMatches = ({execution:e, facts:f, nowMs = Date.now()}) => {
+      if (!p.walkId) return e.revision === p.executionRevision;
+      const d = f?.decisionStability, r = d?.route, state = f?.decision?.state;
+      // Out-of-turn voice status may replace the last observation. Consult
+      // only this runtime's existing receipt by the previously owned ID.
+      // A different task, partial result or pending write is still a veto.
+      let v = e.latestTerminal;
+      if (v?.kind === 'observation' && v.terminal === true && v.phase === 'completed') {
+        try { v = this.wake.lookupTask?.(p.walkId); } catch { return false; }
+      }
+      if (!p.transport || e.protocol !== 'agent-mc-execution-state/v1' || e.scope !== 'runtime-receipts' ||
+          !e.revision || e.revision === p.executionRevision || v?.kind !== 'task' || v.id !== p.walkId ||
+          v.terminal !== true || v.phase !== 'completed' || e.active?.length || e.detached?.length ||
+          !Number.isSafeInteger(d?.sampledAtMs) || nowMs < d.sampledAtMs || nowMs - d.sampledAtMs > 2500 ||
+          !Number.isSafeInteger(f.liveQueue?.observedAt) || f.liveQueue.observedAt !== f.performanceActivity?.observedAt ||
+          Math.abs(f.liveQueue.observedAt - d.sampledAtMs) > 500 ||
+          state?.connection?.ready !== true || state.constraints?.body !== null || f.partyOpportunity || f.socialRequest ||
+          state.constraints.grounded !== true || state.action?.task !== null || state.action.queued !== 0 ||
+          state.action.fighting !== false ||
+          r?.task || r?.fighting !== false || r.windowOpen !== false || r.cursorOccupied !== false ||
+          r.environment || r.hold || r.risks?.length !== 0 || !(d.health >= 16 && d.food >= 10)) return false;
+      // Status samples may arrive during the cooldown. Freeze the exact
+      // execution snapshot once checkpointing starts, and recheck after I/O.
+      if (p.terminalRevision !== undefined) return p.terminalRevision === e.revision;
+      p.candidateRevision = e.revision;
+      return true;
+    };
     const valid = () => {
       const frame = readFrame(), { goal, execution } = frame;
       return this.proof === p && ready() && !p.signal?.aborted && agent === p.agent && agent === frame.agent &&
@@ -1302,11 +1425,12 @@ class MaxTokenRecovery {
         (!(p.seen.size || p.transport) || this.sameReadScope(p, frame)) &&
         !['unknown', 'pending', 'accepted', 'running'].includes(execution.latestTerminal?.phase) &&
         goal.id === p.id && goal.revision === p.revision && execution.run === p.run &&
-        execution.generation === p.generation && execution.revision === p.executionRevision &&
+        execution.generation === p.generation && receiptMatches(frame) &&
         this.wake.continuation.now() <= p.due + 30_000;
     };
     if (!valid()) { this.cancel('ineligible'); return false; }
     if (this.wake.continuation.now() < p.due) return false;
+    if (p.walkId) p.terminalRevision = p.candidateRevision;
     // Spend before I/O. A failed checkpoint cannot schedule another attempt.
     this.stats.attempts++;
     try {
