@@ -1,5 +1,11 @@
 # Registry 分发记录
 
+## rc.42 GitHub 预发布
+
+[发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.42) · [安装及升级](../README-INSTALL.md) · [连续游玩和核心兼容范围](release-rc42.md)
+
+本版改进自主续接与组队查询，并按 SDK 能力接入委托复核和观战状态。直连和托管核心保持 preview.357，可选千灯纪资料包保持 preview.110。
+
 ## rc.41 GitHub 预发布
 
 [发布页](https://github.com/jcs130/dsh-minecraft-agent/releases/tag/v0.3.0-rc.41) · [安装及升级](../README-INSTALL.md) · [本次变化与 SDK 验收](release-rc41.md)
