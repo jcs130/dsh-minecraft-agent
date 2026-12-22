@@ -1125,3 +1125,62 @@ test('transport recovery fails closed for partial output, stale ownership, ambig
   assert.equal(transportStop(f,{step:2}),false);
   const manual=readFixture();assert.equal(manual.end('error'),false);
 });
+
+test('installed round driver disarms on agent/error before turn/end and recovers only the same silent attempt', async () => {
+  const f = tokenFixture({ recoverModelTransport: true });
+  const root = new Context(), agents = new Map(), queued = [], seen = [];
+  const services = await root.plugin({name: 'transport-events', apply(ctx) {
+    ctx.provide('agents', { get:id => agents.get(id), list:() => [...agents.values()],
+      withoutInitiator: callback => callback(), currentInitiator: () => undefined });
+    new SessionStore(ctx);
+    new SessionProjectionRegistry(ctx);
+    ctx.on('goal/activation-changed', ({goal}) => {
+      if (goal?.activation === 'disarmed') seen.push('disarm');
+      f.max.activation(goal);
+    });
+    ctx.on('agent/error', payload => f.max.agentError(payload));
+    ctx.on('session/event', (session,event) => {
+      f.max.event(session,event);
+      if (event.type === 'turn/end') {
+        seen.push('end');
+        f.max.ended(session,event);
+      }
+    });
+  }}).await();
+  const goals = await root.plugin(GoalService).await();
+  const driver = await root.plugin(roundDriver).await();
+  try {
+    const {agent} = f;
+    agent.session = root.sessions.create(owner);
+    agent.followup = message => { queued.push(message); agent.inbox.nextTurn.push(message); };
+    agents.set(agent.id, agent);
+    const ports = { ...f.ports, goals: root.goals, flush: () => root.sessions.flush(agent.session) };
+    const created = await activateConfiguredGoal(f.config, ports);
+    f.frame.goal = created;
+    f.frame.facts = {world:{key:'fixture:land', revision:5}};
+    f.continuation.bind(created);
+    f.wake.bind(created);
+    await setImmediate();
+    const message = agent.inbox.nextTurn.shift();
+    agent.status = 'running';
+    const step = {turn:1,step:1}, failure = {code:'TRANSPORT',message:'fixture'};
+    agent.session.append('turn/start', {turn:1});
+    agent.session.append('step/start', step);
+    f.max.enter({ agent,...step,messages:[message],signal:f.controller.signal },()=>f.frame);
+    agent.session.append('user/message',message,{surfaceOp:'append'});
+    agent.session.append('assistant/attempt',{...step,stream:[
+      {type:'chunk',chunk:{type:'finish',reason:{kind:'error',failure}}}]});
+    agent.session.append('step/end',step);
+    root.emit('agent/error',{agent,...step,error:{failure}});
+    agent.session.append('turn/end',{turn:1,reason:{kind:'error',error:failure}});
+    agent.status='idle';
+    f.frame.goal=root.goals.get(agent);
+    assert.deepEqual(seen.slice(-2),['disarm','end']);
+    assert.equal(f.frame.goal.activation,'disarmed');
+    f.frame.nowMs=30_000;
+    assert.equal(await f.continuation.tick(ports),true);
+    await setImmediate();
+    assert.deepEqual(queued.map(m => [m.source.goalId,m.source.round]),[[created.id,1],[created.id,2]]);
+    assert.deepEqual(f.sent,[]);
+  } finally { await driver.dispose(); await goals.dispose(); await services.dispose(); }
+});
